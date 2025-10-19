@@ -23,10 +23,6 @@ from pydantic.fields import FieldInfo
 import json
 from datetime import datetime
 from typing import Any, Dict, Optional, Set, Union
-try:
-    import yaml  # optional dependency for to_yaml
-except Exception: 
-    yaml = None
 
 
 from typing_extensions import Annotated
@@ -96,12 +92,12 @@ class UserConfig(BaseSettings):
     MAX_LENGTH: int
     SEED: int
     API_KEY: SecretStr  # Use SecretStr for sensitive data
-    CONVERSATION_HISTORY_PATH: Optional[str | bytes | os.PathLike] = None  # Optional: Path to load existing conversation history
-    # Optional prompt enhancements
-    PERSPECTIVE: Optional[str] = None
-    STYLE: Optional[str] = None
-    TONE: Optional[str] = None
-    CONSTRAINT: Optional[str] = None
+    CONVERSATION_HISTORY_PATH: Optional[Union[str , bytes , os.PathLike]] = None  # Optional: Path to load existing conversation history
+    CONVERSATION_ID: Optional[str] = None
+
+    # Streaming responses
+    STREAM: bool = False
+
 
     # =========================================================================
     # Authentication & Security (with aliases)

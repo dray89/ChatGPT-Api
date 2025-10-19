@@ -1,58 +1,13 @@
-[
-    [
-        {
-            "role": "system",
-            "content": "You are a geography assistant. You provide users with capitals of countries"
-        },
-        {
-            "role": "user",
-            "content": "What is the capital of France"
-        },
-        {
-            "role": "assistant",
-            "content": "The capital of France is Paris."
-        }
-    ],
-    [
-        {
-            "role": "system",
-            "content": "You are a geography assistant. You provide users with capitals of countries"
-        },
-        {
-            "role": "user",
-            "content": "What is the capital of France"
-        },
-        {
-            "role": "assistant",
-            "content": "The capital of France is Paris."
-        }
-    ],
-    [
-        {
-            "role": "system",
-            "content": "You are a geography assistant. You provide users with capitals of countries"
-        },
-        {
-            "role": "user",
-            "content": "What is the capital of GB"
-        },
-        {
-            "role": "assistant",
-            "content": "The capital of Great Britain (GB), which is part of the United Kingdom, is London."
-        }
-    ],
-    [
-        {
-            "role": "system",
-            "content": "You are a geography assistant. You provide users with capitals of countries"
-        },
-        {
-            "role": "user",
-            "content": "What is the capital of GB"
-        },
-        {
-            "role": "assistant",
-            "content": "The capital of Great Britain (GB), which is part of the United Kingdom, is London."
-        }
-    ]
-]
+role,content
+system,You are a geography assistant. You provide users with capitals of countries
+user,What is the capital of France
+assistant,The capital of France is Paris.
+system,You are a geography assistant. You provide users with capitals of countries
+user,What is the capital of GB
+assistant,The capital of Great Britain (United Kingdom) is London.
+system,You are a geography assistant. You provide users with capitals of countries
+user,What is the capital of France
+assistant,The capital of France is Paris.
+system,You are a geography assistant. You provide users with capitals of countries
+user,What is the capital of GB
+assistant,The capital of Great Britain (United Kingdom) is London.

@@ -21,6 +21,8 @@ from enum import Enum
 from typing import Dict, Any, Optional, Type, Union, TypeVar
 from types import ModuleType
 from config_manager import UserConfig
+from async_logger import AsyncLogger
+import utilities 
 
 ConfigT = TypeVar('ConfigT', bound='LoadConfig')
 
@@ -64,6 +66,7 @@ class LoadConfig:
         self.timestamp: str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.date: str = datetime.now().strftime("%Y-%m-%d")
         self.config = UserConfig(**self._raw_config)
+        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
 
     def _check_file_path(self, config_file_path: Union[str, bytes, os.PathLike]) -> bool:
         """
@@ -112,14 +115,14 @@ class LoadConfig:
             The determined file extension as a string (including the dot)
             
         Raises:
-            ValueError: If the file extension is not supported (.py, .json, .yaml, .yml, .toml)
+            ValueError: If the file extension is not supported (.py, .json, .csv)
         """
 
         # Check file extension using os.path.splitext
         _, file_ext = os.path.splitext(str(config_file_path))
-        if file_ext not in ['.py', '.yml', '.yaml', '.toml', '.json']:
+        if file_ext not in ['.py', '.json', ".csv"]:
             raise ValueError(
-                f"Config file must be a .py, .yml, .yaml, .toml, or .json file, got '{file_ext}' instead. "
+                f"Config file must be a .py, .csv, or .json file, got '{file_ext}' instead. "
             )
 
         return file_ext
@@ -149,6 +152,8 @@ class LoadConfig:
             return self._load_python(config_file_path)
         elif file_ext == '.json':
             return self._load_json(config_file_path)
+        elif file_ext == ".csv":
+            return self._load_csv(config_file_path)
         
         raise ValueError(f"Unsupported config file extension: {file_ext}")
 
@@ -263,44 +268,45 @@ class LoadConfig:
             return module
 
         except SyntaxError as e:
-            raise SyntaxError(
-                f"Syntax error in config file at line {e.lineno}, column {e.offset}:\n"
+            message = (f"Syntax error in config file at line {e.lineno}, column {e.offset}:\n"
                 f"  File: {self.config_file_path.absolute()}\n"
                 f"  Line {e.lineno}: {e.text.strip() if e.text else 'N/A'}\n"
                 f"  Error: {e.msg}\n"
                 f"  Problem at: {' ' * (e.offset - 1) if e.offset else ''}^\n"
-                f"Fix the Python syntax error and try again."
-            ) from e
+                f"Fix the Python syntax error and try again.")
+            self.logger.critical(message)
 
         except ImportError as e:
-            raise ImportError(
+
+            message = (
                 f"Import error while loading config file:\n"
                 f"  Config file: {self.config_file_path.absolute()}\n"
                 f"  Module name: '{module_name}'\n"
                 f"  Error: {str(e)}\n"
                 f"  Missing module: {e.name if hasattr(e, 'name') and e.name else 'unknown'}\n"
                 f"Make sure all required modules are installed (e.g., pip install {e.name if hasattr(e, 'name') and e.name else '<module>'})."
-            ) from e
+            )
+            self.logger.critical(message)
 
         except (NameError, AttributeError) as e:
-            raise AttributeError(
+            self.logger.critical(
                 f"Variable/attribute error in config file:\n"
                 f"  Config file: {self.config_file_path.absolute()}\n"
                 f"  Module name: '{module_name}'\n"
                 f"  Error: {str(e)}\n"
                 f"Check that all variables are defined before use in your config file."
-            ) from e
+            )
 
         except Exception as e:
             # Catch-all for truly unexpected errors (with full context preserved)
-            raise RuntimeError(
+            self.logger.critical(
                 f"Unexpected error loading config file:\n"
                 f"  Config file: {self.config_file_path.absolute()}\n"
                 f"  Module name: '{module_name}'\n"
                 f"  Error type: {type(e).__name__}\n"
                 f"  Error message: {str(e)}\n"
                 f"Please check the config file for issues and ensure it's a valid Python file."
-            ) from e
+            )
 
     def _make_config_dict(self, module: ModuleType) -> Dict[str, Any]:
         """
@@ -331,13 +337,13 @@ class LoadConfig:
             attr_names = dir(module)
  
         except RuntimeError as e:
-            raise RuntimeError(
+            self.logger.critical(
                 f"Error extracting config variables from module:\n"
                 f"  Module: {module.__name__ if hasattr(module, '__name__') else 'unknown'}\n"
                 f"  Error type: {type(e).__name__}\n"
                 f"  Error message: {str(e)}\n"
                 f"Ensure the module is a valid Python file with accessible variables."
-            ) from e
+            )
 
         for name in attr_names:
             try:
@@ -357,23 +363,23 @@ class LoadConfig:
                 config.update({name: value})
 
             except RuntimeError as e:
-                raise RuntimeError(
+                self.logger.critical(
                     f"Error accessing attribute '{name}' in module:\n"
                     f"  Module: {module.__name__ if hasattr(module, '__name__') else 'unknown'}\n"
                     f"  Attribute: '{name}'\n"
                     f"  Error type: {type(e).__name__}\n"
                     f"  Error message: {str(e)}\n"
                     f"Check that the attribute is defined and accessible."
-                ) from e
+                )
             except Exception as e:
-                raise Exception(
+                self.logger.critical(
                     f"Unexpected error accessing attribute '{name}' in module:\n"
                     f"  Module: {module.__name__ if hasattr(module, '__name__') else 'unknown'}\n"
                     f"  Attribute: '{name}'\n"
                     f"  Error type: {type(e).__name__}\n"
                     f"  Error message: {str(e)}\n"
                     f"Check that the attribute is defined and accessible."
-                ) from e
+                )
 
         return config
 
@@ -392,10 +398,14 @@ class LoadConfig:
             IOError: If file cannot be read or other issues occur
         """
         try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+            return utilities.load_json(file_path)
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON in {file_path}: {e}") from e
+            self.logger.critical(f"Invalid JSON in {file_path}: {e}")
         except Exception as e:
-            raise IOError(f"Failed to load JSON config file: {file_path}") from e
+            self.logger.critical(f"Failed to load JSON config file: {file_path} with error {e}")
 
+    def _load_csv(self, file_path: Path) -> Dict[str, Any]:
+        try:
+            return utilities.load_csv(file_path)
+        except Exception as e:
+            self.logger.critical(f'failed to load CSV config file from {file_path} with error {e}')
