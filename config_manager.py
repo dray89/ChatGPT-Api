@@ -90,11 +90,7 @@ class UserConfig(BaseSettings):
     MIN_LENGTH: int
     MAX_TOKENS: int
     MAX_LENGTH: int
-    SEED: int
     API_KEY: SecretStr  # Use SecretStr for sensitive data
-
-    PRESENCE_PENALTY: Optional[float] = None
-    FREQUENCY_PENALTY: Optional[float] = None
 
     RESPONSE_FORMAT: str 
     TOKEN_LIMIT: int 

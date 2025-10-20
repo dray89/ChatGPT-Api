@@ -1,12 +1,17 @@
 # Easy Python Config File for ChatGPT LLM Application
 
-MODEL_NAME: str = "gpt-4o"
+
 
 #Use forward slashes instead of backward slashes in file paths
 PROMPT_FILE_PATH: str = "C:/Users/debra/openai/prompts/test_prompts.csv"
 OUTPUT_FILE_PATH: str = f"C:/Users/debra/openai/conversation_history/conversation_history_test.docx"
 RESPONSE_FORMAT = "text"
+#End Program at Total Tokens
+TOKEN_LIMIT_OVERRIDE = True
+TOKEN_LIMIT = 100000
 
+#Model Choice
+MODEL_NAME: str = "gpt-4o"
 # Put in your own model parameters here
 TEMPERATURE: float = 0.7
 TOP_P: float = 1.0
@@ -14,17 +19,8 @@ MIN_LENGTH: int = 0
 MAX_TOKENS: int = 4096
 MAX_LENGTH: int = 4096
 
-# Consistency in results
-SEED: int = 42
-
-#End Program at Total Tokens
-TOKEN_LIMIT_OVERRIDE = True
-TOKEN_LIMIT = 100000
-
 # Advanced Parameters
 REPETITION_PENALTY: float = 1.0
-FREQUENCY_PENALTY = None
-PRESENCE_PENALTY = None
 DO_SAMPLE: bool = True
 EARLY_STOPPING: bool = True
 NO_REPEAT_NGRAM_SIZE: int = 0

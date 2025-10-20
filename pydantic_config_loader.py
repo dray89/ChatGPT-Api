@@ -22,7 +22,8 @@ from typing import Dict, Any, Optional, Type, Union, TypeVar
 from types import ModuleType
 from config_manager import UserConfig
 from async_logger import AsyncLogger
-import utilities 
+import utilities
+from pydantic import ValidationError 
 
 ConfigT = TypeVar('ConfigT', bound='LoadConfig')
 
@@ -61,12 +62,17 @@ class LoadConfig:
             FileNotFoundError: If the file doesn't exist
             TypeError: If config_file_path is not a string, bytes, or PathLike object
         """
+        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.config_file_path: Union[str, bytes, os.PathLike] = config_file_path
         self._raw_config: Dict[str, Any] = self.load(config_file_path)
         self.timestamp: str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.date: str = datetime.now().strftime("%Y-%m-%d")
-        self.config = UserConfig(**self._raw_config)
-        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
+
+        try:
+            self.config = UserConfig(**self._raw_config)
+        except ValidationError as e:
+            self._handle_validation_error(e, config_file_path)
+            raise
 
     def _check_file_path(self, config_file_path: Union[str, bytes, os.PathLike]) -> bool:
         """
@@ -193,13 +199,42 @@ class LoadConfig:
 
         Returns:
             The value associated with the key, or the default value if not found
-            
+
         Example:
             >>> config = LoadConfig('config.py')
             >>> port = config.get('port', 8000)  # Returns 8000 if 'port' not in config
         """
 
         return self.config.get(key, default)
+
+    def _handle_validation_error(self, error: ValidationError, config_file_path: Union[str, bytes, os.PathLike]) -> None:
+        """
+        Parse and log Pydantic validation errors with actionable messages.
+
+        Args:
+            error: Pydantic ValidationError containing field-level errors
+            config_file_path: Path to the config file being validated
+        """
+        errors = error.errors()
+        self.logger.critical(f"[LoadConfig.__init__] Config validation failed | File: {config_file_path} | Errors: {len(errors)} field(s)")
+
+        for err in errors:
+            field = '.'.join(str(loc) for loc in err['loc'])
+            error_type = err['type']
+            error_msg = err['msg']
+            input_value = err.get('input', 'N/A')
+
+            if error_type == 'missing':
+                self.logger.critical(f"[LoadConfig.__init__] Missing required field | Field: {field} | Action: Add '{field}' to config file")
+            elif error_type in ['int_parsing', 'float_parsing', 'bool_parsing']:
+                expected_type = error_type.split('_')[0]
+                self.logger.critical(f"[LoadConfig.__init__] Invalid type | Field: {field} | Expected: {expected_type} | Got: {input_value} | Action: Fix value in config file")
+            elif 'greater_than' in error_type or 'less_than' in error_type:
+                self.logger.critical(f"[LoadConfig.__init__] Value out of range | Field: {field} | Value: {input_value} | Error: {error_msg} | Action: Check field value constraints")
+            elif error_type == 'value_error':
+                self.logger.critical(f"[LoadConfig.__init__] Invalid value | Field: {field} | Value: {input_value} | Error: {error_msg} | Action: Fix value in config file")
+            else:
+                self.logger.critical(f"[LoadConfig.__init__] Validation error | Field: {field} | Type: {error_type} | Value: {input_value} | Error: {error_msg} | Action: Fix config file")
 
 
     def __repr__(self) -> str:

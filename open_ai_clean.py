@@ -57,6 +57,7 @@ class ChatGPTLLM:
         self.response_manager = ResponseManager(response_format=self.config.RESPONSE_FORMAT)
         self.conversation_manager: Optional[Conversation] = None
         self.conversation_history: Optional[dict] = None
+        self.response_api : Optional[object] = self.client.responses
 
     def _load_config(self, config_file_path: Union[str, bytes, os.PathLike]) -> object:
         """
@@ -69,17 +70,19 @@ class ChatGPTLLM:
             Loaded configuration object
 
         Raises:
-            SystemExit: If configuration file not found or cannot be loaded
+            FileNotFoundError: If configuration file not found
+            ValidationError: If configuration validation fails
+            Exception: If other errors occur during loading
         """
         try:
             config = LoadConfig(config_file_path).config
             self.logger.info(f"[INFO] Loaded configuration from {config_file_path}.")
-        except FileNotFoundError:
+        except FileNotFoundError as e:
             self.logger.critical(f"[ChatGPTLLM._load_config] Configuration file not found | Path: {config_file_path} | Action: Verify file path exists and is accessible")
-            sys.exit(1)
-        except Exception as e:
-            self.logger.critical(f"[ChatGPTLLM._load_config] Failed to load configuration | Error: {e} | Action: Check config file syntax and required fields")
-            sys.exit(1)
+            raise
+        except Exception:
+            # Detailed validation errors already logged by LoadConfig
+            raise
         return config
 
     def _load_prompt(self, prompt_file_path: Union[str, bytes, os.PathLike]) -> List[Dict[str, str]]:
@@ -96,7 +99,32 @@ class ChatGPTLLM:
         self.logger.info(f"[INFO] Loaded prompt from {prompt_file_path}.")
         return prompt
 
+
     def _format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
+        try:
+            if self.config.STATELESS:
+                return self.old_api_format_prompt(prompt)
+            else:
+                return self.new_api_format_prompt(prompt)
+        except Exception as e:
+            self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
+            input_message = []
+
+    def new_api_format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
+
+        input_message = [
+            {
+                "role": "system",
+                "content": [{"type": "input_text", "text": prompt.get("system_instructions", "")}],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "input_text", "text": prompt.get("prompt", "")}],
+            },
+        ]
+        return input_message
+
+    def old_api_format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
         """
         Format prompt dictionary into OpenAI message format.
 
@@ -106,28 +134,17 @@ class ChatGPTLLM:
         Returns:
             List of message dictionaries with 'role' and 'content' keys
         """
-        try:
-            expected_keys = {'system_instructions', 'prompt'}
-            actual_keys = set(prompt.keys())
-            missing_keys = expected_keys - actual_keys
 
-            if missing_keys:
-                self.logger.error(f"[ChatGPTLLM._format_prompt] Missing required prompt fields | Expected: {expected_keys} | Found: {actual_keys} | Missing: {missing_keys} | Action: Update CSV/JSON column names to match expected fields")
-                input_message = []
-            else:
-                input_message=[
-                        {
-                            "role": "system",
-                            "content": prompt.get("system_instructions", "")
-                        },
-                        {
-                            "role": "user",
-                            "content": prompt.get("prompt", "")
-                        }
-                    ]
-        except Exception as e:
-            self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
-            input_message = []
+        input_message=[
+                    {
+                        "role": "system",
+                        "content": prompt.get("system_instructions", "")
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt.get("prompt", "")
+                    }
+                ]
 
         return input_message
 
@@ -142,7 +159,7 @@ class ChatGPTLLM:
         Returns:
             Run status object from OpenAI API
         """
-        status = self.client.conversations.runs.retrieve(conversation_id, run_id)
+        status = self.conversation_manager.conversations_api.retrieve(conversation_id, run_id)
         return status
 
     def get_response(self, prompt: Dict[str, str]) -> Optional[object]:
@@ -159,40 +176,37 @@ class ChatGPTLLM:
             Exception: If API call fails
         """
         formatted_prompt = self._format_prompt(prompt)
+        
 
-        self.conversation_manager = Conversation(self.client, prompt)
+        self.conversation_manager = Conversation(self.client, prompt, self.config)
         self.conversation_history = self.conversation_manager.conversation_history
 
         try:
             conversation = self.conversation_manager.conversation_state_decision()
             if not conversation:
+                response_format = {"type": "json"} if self.config.RESPONSE_FORMAT.lower() == 'json' else {"type": "text"}
                 response = self.client.chat.completions.create(model=self.model_name,
                                                      messages=formatted_prompt,
                                                      temperature=self.config.TEMPERATURE,
                                                      top_p=self.config.TOP_P,
                                                      max_tokens=self.config.MAX_TOKENS,
-                                                     seed=self.config.SEED,
                                                      stream= False,
-                                                     presence_penalty=self.config.PRESENCE_PENALTY, #encourages new topics
-                                                     frequency_penalty=self.config.FREQUENCY_PENALTY, #reduces repetition
-                                                     response_format= {"type": "json"} if self.config.RESPONSE_FORMAT.lower() == 'json' else {"type": "text"},
+                                                     response_format= response_format,
                                                     )
                 return response
 
             for message in formatted_prompt:
-                self.conversation_manager.create_conversation_item(conversation_id = conversation.get('id'), role= message.get("role"), content= message.get("content"), _type = "text")
+                response_format = {"type": "json_object"} if self.config.RESPONSE_FORMAT.lower() == "json" else {"type": "input_text"}
+                self.conversation_manager.create_conversation_item(conversation_id = conversation.id, role= message.get("role"), content= message.get("content"), type_ = "text")
 
-            run =  self.client.conversations.runs.create(
-                            conversation_id,
+            run =  self.response_api.create(
+                            conversation.id,
                             model=self.model_name,
                             temperature=self.config.TEMPERATURE,
                             top_p=self.config.TOP_P,
                             max_output_tokens=self.config.MAX_TOKENS,
-                            seed=self.config.SEED,
                             stream= False,
-                            presence_penalty=self.config.PRESENCE_PENALTY, #encourages new topics
-                            frequency_penalty=self.config.FREQUENCY_PENALTY, #reduces repetition
-                            response_format=self.config.RESPONSE_FORMAT,
+                            format=self.config.RESPONSE_FORMAT,
                         )
            
 
@@ -384,22 +398,21 @@ class BulkChatGPTLLM(ChatGPTLLM):
             fieldnames = None
 
             for file in file_names:
-                if os.path.exists(file):
-                    try:
-                        with open(file, "r", newline="", encoding="utf-8") as csvfile:
-                            reader = csv.DictReader(csvfile)
-                            if fieldnames is None:
-                                fieldnames = reader.fieldnames
-                            for row in reader:
-                                all_rows.append(row)
-                    except FileNotFoundError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
-                    except PermissionError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Permission denied reading CSV file | File: {file} | Error: {e} | Action: Close file if open in another program")
-                    except csv.Error as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV parsing error | File: {file} | Error: {e} | Action: Check file format and encoding")
-                    except Exception as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Failed to read CSV file | File: {file} | Error: {e} | Action: File may be corrupted")
+                try:
+                    with open(file, "r", newline="", encoding="utf-8") as csvfile:
+                        reader = csv.DictReader(csvfile)
+                        if fieldnames is None:
+                            fieldnames = reader.fieldnames
+                        for row in reader:
+                            all_rows.append(row)
+                except FileNotFoundError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                except PermissionError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Permission denied reading CSV file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                except csv.Error as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV parsing error | File: {file} | Error: {e} | Action: Check file format and encoding")
+                except Exception as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Failed to read CSV file | File: {file} | Error: {e} | Action: File may be corrupted")
 
             if fieldnames and all_rows:
                 try:
@@ -434,21 +447,21 @@ class BulkChatGPTLLM(ChatGPTLLM):
             all_data = []
 
             for file in file_names:
-                if os.path.exists(file):
-                    try:
-                        data = utilities.load_json(file)
-                        if isinstance(data, list):
-                            all_data.extend(data)
-                        else:
-                            all_data.append(data)
-                    except FileNotFoundError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
-                    except PermissionError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Permission denied reading JSON file | File: {file} | Error: {e} | Action: Close file if open in another program")
-                    except json.JSONDecodeError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON parsing error | File: {file} | Error: {e} | Action: Check file contains valid JSON")
-                    except Exception as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Failed to read JSON file | File: {file} | Error: {e} | Action: File may be corrupted")
+                try:
+                    data = utilities.load_json(file)
+                    if isinstance(data, list):
+                        all_data.extend(data)
+                    else:
+                        all_data.append(data)
+
+                except FileNotFoundError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                except PermissionError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Permission denied reading JSON file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                except json.JSONDecodeError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON parsing error | File: {file} | Error: {e} | Action: Check file contains valid JSON")
+                except Exception as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Failed to read JSON file | File: {file} | Error: {e} | Action: File may be corrupted")
 
             if all_data:
                 try:
@@ -581,9 +594,9 @@ class ResponseManager:
         """
         try:
             if not os.path.isfile(file_path):
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
+                utilities.ensure_directory_exists(file_path)
             elif os.path.exists(file_path):
-                file_path = file_path.replace(".csv", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.csv")
+                file_path = utilities.add_timestamp_to_filename(file_path, self.timestamp)
 
             conversation_turn = {}
             conversation_turn["system_instructions"] = prompt.get("system_instructions")
@@ -855,8 +868,20 @@ class ConversationManager:
         """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.client = client
+        self.conversations_api = self.conversations_api()
 
-    def create_conversation(self, metadata: Dict[str, Any], items: Dict[str, Any]) -> Dict[str, Any]:
+    def conversations_api(self) -> object:
+        """
+        Access the conversations API endpoint.
+        Returns:
+            Conversations API object
+        """
+        if not hasattr(self.client, "conversations"):
+            return self.client.beta.conversations
+        else:
+            return self.client.conversations
+
+    def create_conversation(self, metadata: Dict[str, Any], items: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Create a new conversation with metadata and initial items.
 
@@ -867,10 +892,32 @@ class ConversationManager:
         Returns:
             Created conversation object
         """
-        conversation = self.client.conversations.create(
-                          metadata=metadata,
-                          items=items
-                        )
+        metadata  = {
+        "MODEL_NAME": metadata.MODEL_NAME,
+        # Put in your own model parameters here
+        "TEMPERATURE": metadata.TEMPERATURE,
+        "TOP_P": metadata.TOP_P,
+        "MIN_LENGTH": metadata.MIN_LENGTH,
+        "MAX_TOKENS": metadata.MAX_TOKENS,
+        "MAX_LENGTH": metadata.MAX_LENGTH,
+
+        # Advanced Parameters
+        "REPETITION_PENALTY": metadata.REPETITION_PENALTY,
+        "DO_SAMPLE": metadata.DO_SAMPLE,
+        "EARLY_STOPPING": metadata.EARLY_STOPPING,
+        "NO_REPEAT_NGRAM_SIZE": metadata.NO_REPEAT_NGRAM_SIZE,
+        "NUM_BEAMS": metadata.NUM_BEAMS,
+        "PAST_PRESENT_SHARE_BUFFER": metadata.PAST_PRESENT_SHARE_BUFFER}
+
+        metadata = self._check_metadata_length(True, metadata)
+
+        kwargs = {"metadata": metadata, "items": items}
+        if not items:
+            kwargs.pop("items")
+
+        conversation = self.conversations_api.create(
+            **kwargs
+        )
         return conversation
 
     def get_conversation(self, conversation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -886,7 +933,7 @@ class ConversationManager:
         if not conversation_id:
             return None
 
-        conversation = self.client.conversations.retrieve(conversation_id)
+        conversation = self.conversations_api.retrieve(conversation_id)
         return conversation
 
     def _check_metadata_length(self, truncate: bool, metadata: Dict[str, Any]) -> Union[bool, Dict[str, Any]]:
@@ -900,6 +947,7 @@ class ConversationManager:
         Returns:
             Validated metadata dict if successful, False if validation fails
         """
+
         if len(metadata) > 16:
             if not truncate:
                 self.logger.error(f"[ConversationManager._check_metadata_length] Too many metadata entries | Count: {len(metadata)} | Max: 16 | Action: Set truncate=True or reduce metadata to 16 key-value pairs")
@@ -908,6 +956,10 @@ class ConversationManager:
             metadata =  {k: v for i, (k, v) in enumerate(metadata.items()) if i < 16}
 
         for key, value in metadata.items():
+            if not isinstance(value, str):
+                value = str(value)
+                metadata[key] = value
+
             if len(key) > 64:
                 if not truncate:
                     self.logger.error(f"[ConversationManager._check_metadata_length] Metadata key too long | Key: '{key}' | Length: {len(key)} | Max: 64 | Action: Set truncate=True or shorten key name")
@@ -937,7 +989,7 @@ class ConversationManager:
         if not metadata:
             return False
         
-        conversation = self.client.conversations.update(
+        conversation = self.conversations_api.update(
                           conversation_id,
                           metadata=metadata
                         )
@@ -973,7 +1025,7 @@ class ConversationManager:
                                     reasoning.encrypted_content: Encrypted version of reasoning tokens.
         order (str, optional): Order of items. Possible values are 'asc' or 'desc'. Default is 'desc'.
         '''
-        items = self.client.conversations.items.list(conversation_id, limit=limit, after=after, include=include, order=order)
+        items = self.conversations_api.items.list(conversation_id, limit=limit, after=after, include=include, order=order)
         return items
 
     def create_conversation_item(self, conversation_id: str, role: str, content: str, type_: str) -> object:
@@ -985,20 +1037,28 @@ class ConversationManager:
             role: Role of message sender (user, assistant, system, or developer)
             content: Content of the message
             type_: Type of content (text, image, or audio)
-
+            possible types:
+            'input_text', 'input_image', 'output_text', 'refusal', 
+            'input_file', 'computer_screenshot', and 'summary_text'
         Returns:
             Created item object
         """
-        if type_.lower() == "text":
-            content = [{"type": type_, "text": content}]
-        elif type_.lower() == "image":
-            content = [{"type": type_, "image_url": "<url>"}]
-        elif type_.lower() == "audio":
-            content = [{"type": type_, "audio_url": "<url>"}]
+        if "text" in type_.lower():
+            content = [{"type": "input_text", "text": content}]
+        elif "image" in type_.lower():
+            content = [{"type": "input_image", "image_url": "<url>"}]
+        elif "audio" in type_.lower():
+            content = [{"type": "input_audio", "audio_url": "<url>"}]
+        elif "file" in type_.lower():
+            content = [{"type": "input_file", "file_url": "<url>"}]
+        elif "screenshot" in type_.lower():
+            content = [{"type": "computer_screenshot", "image_url": "<url>"}]
+        elif "summary" in type_.lower():
+            content = [{"type": "summary_text", "text": content}]
         else:
-            content = [{"type": "text", "text": content}]
+            content = [{"type": "input_text", "text": content}]
 
-        items = self.client.conversations.items.create(
+        items = self.conversations_api.items.create(
           
           conversation_id,
           items=[
@@ -1023,7 +1083,9 @@ class ConversationManager:
         Returns:
             Item object
         """
-        item = self.client.conversations.items.retrieve(conversation_id, item_id)
+
+        item = self.conversations_api.items.retrieve(conversation_id, item_id)
+
         return item
 
     def delete_item(self, conversation_id: str, item_id: str) -> object:
@@ -1037,7 +1099,8 @@ class ConversationManager:
         Returns:
             Updated conversation object
         """
-        conversation = self.client.conversations.items.delete(conversation_id, item_id)
+        conversation = self.conversations_api.items.delete(conversation_id, item_id)
+
         return conversation 
 
 
@@ -1049,20 +1112,22 @@ class Conversation(ConversationManager):
     or operate in stateless mode.
     """
 
-    def __init__(self, client: OpenAI, config: object) -> None:
+    def __init__(self, client: OpenAI, prompt: object, config: object) -> None:
         """
         Initialize conversation handler.
 
         Args:
             client: OpenAI client instance
+            prompt: Prompt object for conversation
             config: Configuration object with conversation settings
         """
-        super().__init__(client, config.get("CONVERSATION_ID"))
+        super().__init__(client, prompt.get("CONVERSATION_ID"))
         self.config = config
-        self.stateless = self.config.get("STATELESS")
-        self.create_conversation = self.config.get("CREATE_CONVERSATION")
-        self.use_existing_conversation = self.config.get("USE_EXISTING_CONVERSATION")
-        self.conversation_id = config.get("CONVERSATION_ID")
+        self.prompt = prompt
+        self.stateless = self.prompt.get("STATELESS")
+        self.create_new = self.prompt.get("CREATE_CONVERSATION")
+        self.use_existing_conversation = self.prompt.get("USE_EXISTING_CONVERSATION")
+        self.conversation_id = self.prompt.get("CONVERSATION_ID")
         self.conversation_history = self.get_conversation(self.conversation_id)
 
     def conversation_state_decision(self) -> Optional[Dict[str, Any]]:
@@ -1086,10 +1151,12 @@ class Conversation(ConversationManager):
             conversation = self.get_conversation(self.conversation_id)
             self.logger.info(f"Loaded existing conversation with ID: {self.conversation_id}")
 
-        elif self.create_conversation:
-            conversation = self.create_conversation()
-            self.logger.info(f"Created new conversation with ID: {conversation['id']}")
-            self.conversation_id = conversation['id']
+        elif self.create_new:
+            conversation = self.create_conversation(metadata = self.config)
+            if getattr(conversation, "status", None) == "active":
+                self.logger.info(f"Created new conversation with ID: {conversation.id}")
+
+            self.conversation_id = conversation.id
 
         return conversation 
 
