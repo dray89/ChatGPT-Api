@@ -5,12 +5,14 @@ import csv
 from charset_normalizer import detect
 from json import JSONDecodeError
 from async_logger import AsyncLogger
+from pydantic import BaseModel
 
 class PromptLoader:
     def __init__(self, prompt_file_path):
+        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.prompt_file_path: str | bytes | os.PathLike = prompt_file_path
         self.prompt_dict = self.load_prompt()
-        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
+        self.prompt_file_validation = self.validate_prompt_file()
 
     def load_prompt(self):
 
@@ -83,3 +85,35 @@ class PromptLoader:
 
         except csv.Error as e:
             self.logger.critical(f"Error parsing CSV file {prompt_file_path}: {e}")
+
+    def str_to_bool(self, value: str) -> bool:
+        true_values = {'true', '1', 'yes', 'on'}
+        false_values = {'false', '0', 'no', 'off'}
+
+        value_lower = value.lower()
+        
+        if value_lower in true_values:
+            return True
+        elif value_lower in false_values:
+            return False
+        else:
+            raise ValueError(f"Cannot convert string to bool: {value}")
+
+    def validate_prompt_file(self):
+        num_prompts = len(self.prompt_dict)
+        num = 0
+        for prompt in self.prompt_dict:
+            num += 1
+            try:
+                PromptConfig(**prompt)
+            except Exception as e:
+                self.logger.critical(f"Prompt validation error in prompt number {num} out of {num_prompts} prompts with error {e}")
+
+class PromptConfig(BaseModel):
+    prompt: str
+    system_instructions: str
+    model_name: str
+    CONVERSATION_ID: str
+    CREATE_CONVERSATION: bool
+    USE_EXISTING_CONVERSATION: bool
+    STATELESS: bool

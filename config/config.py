@@ -4,14 +4,8 @@ MODEL_NAME: str = "gpt-4o"
 
 #Use forward slashes instead of backward slashes in file paths
 PROMPT_FILE_PATH: str = "C:/Users/debra/openai/prompts/test_prompts.csv"
-OUTPUT_FILE_PATH: str = f"C:/Users/debra/openai/conversation_history/conversation_history_test.csv"
+OUTPUT_FILE_PATH: str = f"C:/Users/debra/openai/conversation_history/conversation_history_test.docx"
 RESPONSE_FORMAT = "text"
-
-# Conversation Management
-STATELESS = False #If True, you choose not use the following options in Conversation Management section below (They should be False)
-CONVERSATION_ID: str = ""
-CREATE_CONVERSATION = True #you should not include a conversation_id (unnecessary )
-USE_EXISTING_CONVERSATION = False #if true, must include conversation_id and conversation_history_path  
 
 # Put in your own model parameters here
 TEMPERATURE: float = 0.7
@@ -23,12 +17,9 @@ MAX_LENGTH: int = 4096
 # Consistency in results
 SEED: int = 42
 
-# Streaming 
-STREAM: bool = False
-
 #End Program at Total Tokens
 TOKEN_LIMIT_OVERRIDE = True
-TOKEN_LIMIT = 40000 
+TOKEN_LIMIT = 100000
 
 # Advanced Parameters
 REPETITION_PENALTY: float = 1.0

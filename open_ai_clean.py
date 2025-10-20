@@ -5,7 +5,7 @@ import csv
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Union, List, Dict, Optional
+from typing import Union, List, Dict, Optional, Any
 from pydantic_config_loader import LoadConfig
 from openai import OpenAI 
 from prompt_loader import PromptLoader
@@ -15,37 +15,21 @@ import utilities
 from docx import Document
 from docx.shared import Pt, Inches
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-import os
-import datetime
 
-class BulkChatGPTLLM(ChatGPTLLM):
-    def __init__(self, config_file_path: Union[str, bytes, os.PathLike]) -> None:
-        super().__init__(config_file_path)
-        self.prompts: List[dict] = self._load_prompt(self.config.PROMPT_FILE_PATH)
-        self.number_of_prompts: int = len(self.prompts)
-        self.responses: List[Optional[str]] = self.get_bulk_responses()
-
-    def get_bulk_responses(self) -> List[Optional[str]]:
-        responses = []
-        for prompt in self.prompt:
-            status = self.get_response(prompt)
-            response = self.convert_response_to_text(status, self.conversation_manager.conversation_id)
-            responses.append(response)
-
-            if self.config.TOKEN_LIMIT_OVERRIDE:
-                total_tokens = self.tracker.total_token_usage
-                result = self.tracker._check_token_limit(total_tokens)
-                if result:
-                    self.logger.info("Total token limit exceeded. Ending program.")
-                    break 
-
-        return responses
 
 class APIManager:
-    def __init__(self, api_key):
+    """Manages OpenAI API client instantiation and configuration."""
+
+    def __init__(self, api_key) -> None:
+        """
+        Initialize API manager with API key.
+
+        Args:
+            api_key: Pydantic SecretStr containing the OpenAI API key
+        """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.api_key: str = api_key
-        self.client: OpenAi = self.instantiate_gpt(self.api_key.get_secret_value())
+        self.client: OpenAI = self.instantiate_gpt(self.api_key.get_secret_value())
 
     def instantiate_gpt(self, api_key: str) -> OpenAI:
         """Create OpenAI client instance."""
@@ -53,7 +37,7 @@ class APIManager:
             client = OpenAI(api_key=api_key)
             self.logger.info("[INFO] Instantiated GPT client.")
         except Exception as e:
-            self.logger.critical(f"Error instantiating GPT client: {e}")
+            self.logger.critical(f"[APIManager.instantiate_gpt] Failed to create OpenAI client | Error: {e} | Action: Verify API key is valid and network connection is active")
         return client
 
 class ChatGPTLLM:
@@ -69,57 +53,134 @@ class ChatGPTLLM:
         self.tracker = TokenTracker(self.config.TOKEN_LIMIT)
 
         self.model_name: str = self.config.MODEL_NAME
-        self.conversation_manager = Conversation(self.client, self.config)
-        self.conversation_history = self.conversation_manager.conversation_history
-        self.response_manager = ResponseManager(response_format=self.config.RESPONSE_FORMAT)
 
-    def _load_config(self, config_file_path: Union[str, bytes, os.PathLike]):
+        self.response_manager = ResponseManager(response_format=self.config.RESPONSE_FORMAT)
+        self.conversation_manager: Optional[Conversation] = None
+        self.conversation_history: Optional[dict] = None
+
+    def _load_config(self, config_file_path: Union[str, bytes, os.PathLike]) -> object:
+        """
+        Load configuration from file.
+
+        Args:
+            config_file_path: Path to configuration file
+
+        Returns:
+            Loaded configuration object
+
+        Raises:
+            SystemExit: If configuration file not found or cannot be loaded
+        """
         try:
             config = LoadConfig(config_file_path).config
             self.logger.info(f"[INFO] Loaded configuration from {config_file_path}.")
         except FileNotFoundError:
-            self.logger.critical(f"Configuration file not found: {config_file_path}")
+            self.logger.critical(f"[ChatGPTLLM._load_config] Configuration file not found | Path: {config_file_path} | Action: Verify file path exists and is accessible")
             sys.exit(1)
         except Exception as e:
-            self.logger.critical(f"Error loading configuration: {e}")
+            self.logger.critical(f"[ChatGPTLLM._load_config] Failed to load configuration | Error: {e} | Action: Check config file syntax and required fields")
             sys.exit(1)
         return config
 
-    def _load_prompt(self, prompt_file_path: Union[str, bytes, os.PathLike]):
+    def _load_prompt(self, prompt_file_path: Union[str, bytes, os.PathLike]) -> List[Dict[str, str]]:
+        """
+        Load prompts from file.
 
+        Args:
+            prompt_file_path: Path to prompt file (CSV or JSON)
+
+        Returns:
+            List of prompt dictionaries
+        """
         prompt = PromptLoader(prompt_file_path).prompt_dict
         self.logger.info(f"[INFO] Loaded prompt from {prompt_file_path}.")
         return prompt
 
     def _format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
+        """
+        Format prompt dictionary into OpenAI message format.
+
+        Args:
+            prompt: Dictionary containing 'system_instructions' and 'prompt' keys
+
+        Returns:
+            List of message dictionaries with 'role' and 'content' keys
+        """
         try:
-            input_message=[
-                    {
-                        "role": "system",
-                        "content": prompt.get("system_instructions", "")
-                    },
-                    {
-                        "role": "user",
-                        "content": prompt.get("prompt", "")
-                    }
-                ]
+            expected_keys = {'system_instructions', 'prompt'}
+            actual_keys = set(prompt.keys())
+            missing_keys = expected_keys - actual_keys
+
+            if missing_keys:
+                self.logger.error(f"[ChatGPTLLM._format_prompt] Missing required prompt fields | Expected: {expected_keys} | Found: {actual_keys} | Missing: {missing_keys} | Action: Update CSV/JSON column names to match expected fields")
+                input_message = []
+            else:
+                input_message=[
+                        {
+                            "role": "system",
+                            "content": prompt.get("system_instructions", "")
+                        },
+                        {
+                            "role": "user",
+                            "content": prompt.get("prompt", "")
+                        }
+                    ]
         except Exception as e:
-            self.logger.error(f"Error formatting prompt: {e}")
+            self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
             input_message = []
 
         return input_message
 
-    def request_status(self):
-        status = self.client.conversations.runs.retrieve(conversation_id, run.id)
+    def request_status(self, conversation_id: str, run_id: str) -> object:
+        """
+        Retrieve the status of a conversation run.
+
+        Args:
+            conversation_id: ID of the conversation
+            run_id: ID of the run to check status for
+
+        Returns:
+            Run status object from OpenAI API
+        """
+        status = self.client.conversations.runs.retrieve(conversation_id, run_id)
         return status
 
-    def get_response(self, prompt) -> Optional[str]:
+    def get_response(self, prompt: Dict[str, str]) -> Optional[object]:
+        """
+        Get response from ChatGPT model.
+
+        Args:
+            prompt: Dictionary containing 'system_instructions' and 'prompt' keys
+
+        Returns:
+            Response object from OpenAI API (either completion or run status)
+
+        Raises:
+            Exception: If API call fails
+        """
         formatted_prompt = self._format_prompt(prompt)
+
+        self.conversation_manager = Conversation(self.client, prompt)
+        self.conversation_history = self.conversation_manager.conversation_history
 
         try:
             conversation = self.conversation_manager.conversation_state_decision()
+            if not conversation:
+                response = self.client.chat.completions.create(model=self.model_name,
+                                                     messages=formatted_prompt,
+                                                     temperature=self.config.TEMPERATURE,
+                                                     top_p=self.config.TOP_P,
+                                                     max_tokens=self.config.MAX_TOKENS,
+                                                     seed=self.config.SEED,
+                                                     stream= False,
+                                                     presence_penalty=self.config.PRESENCE_PENALTY, #encourages new topics
+                                                     frequency_penalty=self.config.FREQUENCY_PENALTY, #reduces repetition
+                                                     response_format= {"type": "json"} if self.config.RESPONSE_FORMAT.lower() == 'json' else {"type": "text"},
+                                                    )
+                return response
+
             for message in formatted_prompt:
-                self.create_conversation_item(conversation_id = conversation['id'], role= message["role"], content= message["content"], _type = "text")
+                self.conversation_manager.create_conversation_item(conversation_id = conversation.get('id'), role= message.get("role"), content= message.get("content"), _type = "text")
 
             run =  self.client.conversations.runs.create(
                             conversation_id,
@@ -128,7 +189,7 @@ class ChatGPTLLM:
                             top_p=self.config.TOP_P,
                             max_output_tokens=self.config.MAX_TOKENS,
                             seed=self.config.SEED,
-                            stream=self.config.STREAM,
+                            stream= False,
                             presence_penalty=self.config.PRESENCE_PENALTY, #encourages new topics
                             frequency_penalty=self.config.FREQUENCY_PENALTY, #reduces repetition
                             response_format=self.config.RESPONSE_FORMAT,
@@ -139,49 +200,317 @@ class ChatGPTLLM:
             return status 
 
         except Exception as e:
-            self.logger.error(f"Error getting response from model: {e}")
+            self.logger.error(f"[ChatGPTLLM.get_response] Failed to get response from OpenAI API | Error: {e} | Action: Check API key, model name, and network connection")
             raise e
 
+
+    def convert_response_to_text(self, prompt: Dict[str, str], status: object, output_file_path: Union[str, bytes, os.PathLike], conversation_id: Optional[str] = None) -> str:
+        """
+        Convert API response to text and save to file.
+
+        Args:
+            prompt: Original prompt dictionary
+            status: Response object from OpenAI API
+            conversation_id: Optional conversation ID if using conversation API
+
+        Returns:
+            Cleaned response text
+        """
+        if not conversation_id:
+            response = status.choices[0].message.content
+            cleaned_response = self.response_manager.clean_response(response)
+            token_usage = self.tracker._update_token_usage(status) #Update the class with token usage during the run, not just this response
+            response_usage = self.tracker.get_response_usage(status) #Get token usage for this response only
             
 
-    def convert_response_to_text(self, status, conversation_id: str) -> str:
-            if status:
-                items = self.conversation_manager.conversation_items(conversation_id, order="desc", limit=1)
-                response = items.data[0].content[0].text
+        elif conversation_id:
+            if not status:
+                self.logger.error(f"[ChatGPTLLM.convert_response_to_text] No status returned from conversation API | Conversation ID: {conversation_id} | Action: Check if conversation run completed successfully")
+                return ""
 
-                cleaned_response = self.clean_response(response)
-                self.logger.info(f"[INFO] Received response from model: {cleaned_response}.")
+            items = self.conversation_manager.conversation_items(conversation_id, order="desc", limit=1)
+            response = items.data[0].content[0].text
+
+            cleaned_response = self.response_manager.clean_response(response)
+            self.logger.info(f"[INFO] Received response from model: {cleaned_response}.")
                     
-                token_usage = self.tracker._update_token_usage(response) #Update the class with token usage during the run, not just this response
-                response_usage = self.tracker.get_response_usage(response) #Get token usage for this response only
+            token_usage = self.tracker._update_token_usage(response) #Update the class with token usage during the run, not just this response
+            response_usage = self.tracker.get_response_usage(response) #Get token usage for this response only
                 
-                # Save conversation turn at the end
-                #Record only the token usage for this response
-                self.response_manager.save_response(prompt, self.cleaned_response, response_usage, self.config.OUTPUT_FILE_PATH)
+            # Save conversation turn at the end
+            #Record only the token usage for this response
+        
+        self.response_manager.save_response(prompt, cleaned_response, response_usage, output_file_path)
 
-                return cleaned_response
+        return cleaned_response
 
+class BulkChatGPTLLM(ChatGPTLLM):
+    """
+    ChatGPT LLM client for processing multiple prompts in bulk.
+
+    Extends ChatGPTLLM to handle multiple prompts from a file,
+    with token limit tracking across all responses.
+    """
+
+    def __init__(self, config_file_path: Union[str, bytes, os.PathLike]) -> None:
+        """
+        Initialize bulk ChatGPT client.
+
+        Args:
+            config_file_path: Path to configuration file
+        """
+        super().__init__(config_file_path)
+        self.prompts: List[dict] = self._load_prompt(self.config.PROMPT_FILE_PATH)
+        self.number_of_prompts: int = len(self.prompts)
+        self.responses: List[Optional[str]] = self.get_bulk_responses()
+
+    def get_bulk_responses(self) -> List[Optional[str]]:
+        """
+        Process all prompts and collect responses.
+
+        Returns:
+            List of response strings
+
+        Notes:
+            Will stop processing if token limit is exceeded
+        """
+        responses = []
+        num = 0 
+        output_file_path = self.config.OUTPUT_FILE_PATH
+        file_name = os.path.basename(output_file_path)
+        file_names = []
+        for prompt in self.prompts:
+            num += 1
+            
+            if self.number_of_prompts <= 99:
+                name = f"{num:02d}_" + file_name
+            elif self.number_of_prompts > 99 and self.number_of_prompts < 1000:
+                name = f"{num:03d}_" + file_name
+            else:
+                name = f"{num:04d}_" + file_name
+
+            path = os.path.join(os.path.dirname(output_file_path), name)
+            file_names.append(path)
+
+            status = self.get_response(prompt)
+            response = self.convert_response_to_text(prompt, status, path, self.conversation_manager.conversation_id)
+            responses.append(response)
+
+            if self.config.TOKEN_LIMIT_OVERRIDE:
+                total_tokens = self.tracker.total_token_usage
+                result = self.tracker._check_token_limit(total_tokens)
+                if result:
+                    self.logger.info("Total token limit exceeded. Ending program.")
+                    break 
+
+        if file_name.endswith(".docx") or file_name.endswith(".doc"):
+            self.merge_output(output_file_path, file_names)
+
+        return responses
+
+    def merge_output(self, output_file_path: Union[str, bytes, os.PathLike], file_names: List[Union[str, bytes, os.PathLike]]) -> None:
+        """
+        Merge individual response files based on file extension.
+
+        Args:
+            output_file_path: Path to merged output file
+            file_names: List of individual file paths to merge
+
+        Notes:
+            Dispatches to appropriate merge function based on file extension
+        """
+        if output_file_path.endswith(".docx") or output_file_path.endswith(".doc"):
+            self.merge_docx_output(output_file_path, file_names)
+        elif output_file_path.endswith(".csv"):
+            self.merge_csv_output(output_file_path, file_names)
+        elif output_file_path.endswith(".json"):
+            self.merge_json_output(output_file_path, file_names)
+        else:
+            ext = os.path.splitext(output_file_path)[1]
+            self.logger.error(f"[BulkChatGPTLLM.merge_output] Unsupported file extension for merging | File: {output_file_path} | Extension: {ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config")
+
+    def merge_docx_output(self, output_file_path: Union[str, bytes, os.PathLike], file_names: List[Union[str, bytes, os.PathLike]]) -> None:
+        """
+        Merge individual DOCX response files into a single document.
+
+        Args:
+            output_file_path: Path to merged output file
+            file_names: List of individual DOCX file paths to merge
+        """
+        try:
+            if os.path.exists(output_file_path):
+                base = os.path.basename(output_file_path)
+                base = "MASTER_" + base
+                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
+
+            merged_doc = Document()
+            for file in file_names:
+                if os.path.exists(file):
+                    try:
+                        sub_doc = Document(file)
+                        for element in sub_doc.element.body:
+                            merged_doc.element.body.append(element)
+                    except FileNotFoundError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] DOCX file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                    except PermissionError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Permission denied reading DOCX file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                    except Exception as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Failed to read DOCX file | File: {file} | Error: {e} | Action: File may be corrupted")
+
+            merged_doc.save(output_file_path)
+            self.logger.info(f"[INFO] Merged DOCX output saved to {output_file_path}.")
+        except PermissionError as e:
+            self.logger.critical(f"[BulkChatGPTLLM.merge_docx_output] Permission denied saving merged file | File: {output_file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+        except OSError as e:
+            self.logger.critical(f"[BulkChatGPTLLM.merge_docx_output] OS error merging DOCX files | File: {output_file_path} | Error: {e} | Action: Check disk space and file system permissions")
+        except Exception as e:
+            self.logger.critical(f"[BulkChatGPTLLM.merge_docx_output] Failed to merge DOCX files | File: {output_file_path} | Error: {e} | Action: Contact developer with error details")
+
+    def merge_csv_output(self, output_file_path: Union[str, bytes, os.PathLike], file_names: List[Union[str, bytes, os.PathLike]]) -> None:
+        """
+        Merge individual CSV response files into a single CSV file.
+
+        Args:
+            output_file_path: Path to merged output file
+            file_names: List of individual CSV file paths to merge
+        """
+        try:
+            if os.path.exists(output_file_path):
+                base = os.path.basename(output_file_path)
+                base = "MASTER_" + base
+                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
+
+            all_rows = []
+            fieldnames = None
+
+            for file in file_names:
+                if os.path.exists(file):
+                    try:
+                        with open(file, "r", newline="", encoding="utf-8") as csvfile:
+                            reader = csv.DictReader(csvfile)
+                            if fieldnames is None:
+                                fieldnames = reader.fieldnames
+                            for row in reader:
+                                all_rows.append(row)
+                    except FileNotFoundError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                    except PermissionError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Permission denied reading CSV file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                    except csv.Error as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] CSV parsing error | File: {file} | Error: {e} | Action: Check file format and encoding")
+                    except Exception as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_csv_output] Failed to read CSV file | File: {file} | Error: {e} | Action: File may be corrupted")
+
+            if fieldnames and all_rows:
+                try:
+                    with open(output_file_path, "w", newline="", encoding="utf-8") as csvfile:
+                        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+                        writer.writeheader()
+                        writer.writerows(all_rows)
+                    self.logger.info(f"[INFO] Merged CSV output saved to {output_file_path}.")
+                except PermissionError as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_csv_output] Permission denied writing merged file | File: {output_file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+                except OSError as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_csv_output] OS error writing merged CSV | File: {output_file_path} | Error: {e} | Action: Check disk space and file system permissions")
+                except Exception as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_csv_output] Failed to write merged CSV | File: {output_file_path} | Error: {e} | Action: Contact developer with error details")
+        except Exception as e:
+            self.logger.critical(f"[BulkChatGPTLLM.merge_csv_output] Failed to merge CSV files | Error: {e} | Action: Contact developer with error details")
+
+    def merge_json_output(self, output_file_path: Union[str, bytes, os.PathLike], file_names: List[Union[str, bytes, os.PathLike]]) -> None:
+        """
+        Merge individual JSON response files into a single JSON array.
+
+        Args:
+            output_file_path: Path to merged output file
+            file_names: List of individual JSON file paths to merge
+        """
+        try:
+            if os.path.exists(output_file_path):
+                base = os.path.basename(output_file_path)
+                base = "MASTER_" + base
+                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
+
+            all_data = []
+
+            for file in file_names:
+                if os.path.exists(file):
+                    try:
+                        data = utilities.load_json(file)
+                        if isinstance(data, list):
+                            all_data.extend(data)
+                        else:
+                            all_data.append(data)
+                    except FileNotFoundError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                    except PermissionError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Permission denied reading JSON file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                    except json.JSONDecodeError as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] JSON parsing error | File: {file} | Error: {e} | Action: Check file contains valid JSON")
+                    except Exception as e:
+                        self.logger.error(f"[BulkChatGPTLLM.merge_json_output] Failed to read JSON file | File: {file} | Error: {e} | Action: File may be corrupted")
+
+            if all_data:
+                try:
+                    utilities.write_json(output_file_path, all_data)
+                    self.logger.info(f"[INFO] Merged JSON output saved to {output_file_path}.")
+                except PermissionError as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_json_output] Permission denied writing merged file | File: {output_file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+                except OSError as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_json_output] OS error writing merged JSON | File: {output_file_path} | Error: {e} | Action: Check disk space and file system permissions")
+                except Exception as e:
+                    self.logger.critical(f"[BulkChatGPTLLM.merge_json_output] Failed to write merged JSON | File: {output_file_path} | Error: {e} | Action: Contact developer with error details")
+        except Exception as e:
+            self.logger.critical(f"[BulkChatGPTLLM.merge_json_output] Failed to merge JSON files | Error: {e} | Action: Contact developer with error details")
 
 class ResponseManager:
-    def __init__(self, response_format):
+    """Manages response cleaning and saving to various file formats."""
+
+    def __init__(self, response_format: str) -> None:
+        """
+        Initialize response manager.
+
+        Args:
+            response_format: Format of responses ('json' or 'text')
+        """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
-        self.response_format = response_format #change later
+        self.response_format = response_format
+        self.timestamp: datetime = datetime.now()
 
-    def clean_json(self, response: str) -> str:
-        # Remove literal \n characters (but keep actual newlines)
-        cleaned = re.sub(r'\\n', '', response)
+    def clean_json(self, response: str) -> Dict[str, Any]:
+        """
+        Clean and validate JSON response.
 
-        # Remove extra whitespace between JSON elements
-        cleaned = re.sub(r'\n\s+', ' ', cleaned)
-    
-        # Clean up multiple spaces
-        cleaned = re.sub(r'\s+', ' ', cleaned)
-    
-        # Remove leading/trailing whitespace
-        cleaned = cleaned.strip()
+        Args:
+            response: Raw JSON string from API
 
-        cleaned = json.loads(cleaned)  # Validate JSON format
-        return cleaned
+        Returns:
+            Parsed JSON dictionary
+
+        Raises:
+            json.JSONDecodeError: If response is not valid JSON
+        """
+        try:
+            # Remove literal \n characters (but keep actual newlines)
+            cleaned = re.sub(r'\\n', '', response)
+
+            # Remove extra whitespace between JSON elements
+            cleaned = re.sub(r'\n\s+', ' ', cleaned)
+
+            # Clean up multiple spaces
+            cleaned = re.sub(r'\s+', ' ', cleaned)
+
+            # Remove leading/trailing whitespace
+            cleaned = cleaned.strip()
+
+            cleaned = json.loads(cleaned)  # Validate JSON format
+            return cleaned
+        except json.JSONDecodeError as e:
+            self.logger.error(f"[ResponseManager.clean_json] Invalid JSON format in response | Error: {e} | Action: Check RESPONSE_FORMAT config is 'json' and model returns valid JSON")
+            raise
+        except Exception as e:
+            self.logger.error(f"[ResponseManager.clean_json] Failed to clean JSON response | Error: {e} | Action: Contact developer with error details")
+            raise
 
     def clean_text(self, response: str) -> str:
         try:
@@ -190,21 +519,42 @@ class ResponseManager:
             # Replace multiple spaces with a single space
             cleaned = re.sub(r'\s+', ' ', cleaned)
         except Exception as e:
-            self.logger.error(f"Error cleaning text response: {e}")
+            self.logger.error(f"[ResponseManager.clean_text] Failed to clean text response | Error: {e} | Action: Contact developer with error details")
             cleaned = response
 
         return cleaned
 
-    def clean_response(self, response: str) -> str:
-        response_format = "text" #change later
-        if response_format == "json":
-            return self.clean_json(response)
-        elif response_format == "text":
-            return self.clean_text(response)
+    def clean_response(self, response: str) -> Union[str, Dict[str, Any]]:
+        """
+        Clean response based on configured format.
 
-    def save_response(self, prompt: str, response: str, file_path: str) -> bool:
+        Args:
+            response: Raw response string
+
+        Returns:
+            Cleaned response (string for text, dict for JSON)
+        """
+        if self.response_format == "json":
+            return self.clean_json(response)
+        elif self.response_format == "text":
+            return self.clean_text(response)
+        return self.clean_text(response)
+
+    def save_response(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+        """
+        Save response to file based on file extension.
+
+        Args:
+            prompt: Original prompt dictionary
+            response: Generated response text
+            tokens: Token usage dictionary
+            file_path: Output file path (.docx, .csv, or .json)
+
+        Returns:
+            True if save successful, False otherwise
+        """
                     # --- SAVE FILE ---
-        if file_path.endswith(".docx"):
+        if file_path.endswith(".docx") or file_path.endswith(".doc"):
             self.save_response_as_docx(prompt, response, tokens, file_path)
         elif file_path.endswith(".csv"):
             self.save_response_as_csv(prompt, response, tokens, file_path)
@@ -212,51 +562,91 @@ class ResponseManager:
             self.save_response_as_json(prompt, response, tokens, file_path)
         else:
             ext = file_path.split(".")[-1]
-            self.logger.critical(f"Unsupported file extension: .{ext}. Supported extensions are .docx, .csv, .json.")
-            file_path[:-1] + f"_{self.timestamp}.docx"
+            self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: .{ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
+            file_path = file_path[:-len(ext)] + "docx"
             self.save_response_as_docx(prompt, response, tokens, file_path)
 
-    def save_response_as_csv(self, prompt: str, response: str, tokens: dict, file_path: str) -> bool:
-        try:
+    def save_response_as_csv(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+        """
+        Save response as CSV file.
 
+        Args:
+            prompt: Original prompt dictionary
+            response: Generated response text
+            tokens: Token usage dictionary
+            file_path: Output CSV file path
+
+        Returns:
+            True if save successful, False otherwise
+        """
+        try:
             if not os.path.isfile(file_path):
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            elif os.path.exists(file_path):
+                file_path = file_path.replace(".csv", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.csv")
 
-            fieldnames = ["role", "content", "prompt_tokens", "completion_tokens", "total_tokens"]
+            conversation_turn = {}
+            conversation_turn["system_instructions"] = prompt.get("system_instructions")
+            conversation_turn["user_prompt"] = prompt.get("prompt")
+            conversation_turn["response"] = response
+            conversation_turn["prompt_tokens"] = tokens.get("prompt_tokens")
+            conversation_turn["completion_tokens"] = tokens.get("completion_tokens")
+            conversation_turn["total_tokens"] = tokens.get("total_tokens")
+
+            fieldnames = ["system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
 
             with open(file_path, "a", newline="") as csvfile:
-                # Create a DictWriter object
                 writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
 
                 if csvfile.tell() == 0:
-                    # Write the header row
                     writer.writeheader()
 
-                for message in conversation_turn:
-                    writer.writerow(message)
+                writer.writerow(conversation_turn)
 
             self.logger.info(f"[INFO] Saved conversation history to {file_path}.")
             return True
 
+        except FileNotFoundError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_csv] File path not found | Path: {file_path} | Error: {e} | Action: Check directory exists and is accessible")
+            return False
+        except PermissionError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_csv] Permission denied | File: {file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+            return False
+        except OSError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_csv] OS error saving CSV | File: {file_path} | Error: {e} | Action: Check disk space and file system permissions")
+            return False
+        except csv.Error as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_csv] CSV writing error | File: {file_path} | Error: {e} | Action: Contact developer with error details")
+            return False
         except Exception as e:
-            self.logger.critical(f"Error saving conversation history: {e}")
+            self.logger.critical(f"[ResponseManager.save_response_as_csv] Failed to save CSV | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_docx(self, prompt: str, response: str, tokens: dict, file_path: str) -> bool:
+    def save_response_as_docx(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
         """
-        Saves a formatted Word document of the AI conversation turn, including:
-            - System message
-            - Prompt
-            - Response
-            - Token usage (prompt, completion, total)
-        with clear headers and nice layout.
+        Save response as formatted Word document.
+
+        Creates a formatted document including:
+        - System message
+        - User prompt
+        - Assistant response
+        - Token usage table
+
+        Args:
+            prompt: Original prompt dictionary
+            response: Generated response text
+            tokens: Token usage dictionary
+            file_path: Output .docx file path
+
+        Returns:
+            True if save successful, False otherwise
         """
         try:
             if not os.path.isfile(file_path):
-                return False
+                os.makedirs(os.path.dirname(file_path), exist_ok=True)
 
             elif os.path.exists(file_path):
-                file_path = file_path.replace(".docx", f"_{self.timestamp}.docx")
+                file_path = file_path.replace(".docx", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.docx")
 
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
 
@@ -270,21 +660,17 @@ class ResponseManager:
             doc.add_paragraph().add_run().add_break()  # spacer
 
             # --- SYSTEM MESSAGE ---
-
-            system_msgs = msg.get("content") for msg in prompt if msg.get("role") == "system"
-            if system_msgs:
+            system_msg = prompt.get("system_instructions")
+            if system_msg:
                 doc.add_heading("System Message", level=2)
-                doc.add_paragraph(system_msgs[-1].get("content", ""), style="Normal")
+                doc.add_paragraph(system_msg, style="Normal")
 
             # --- USER PROMPT ---
-            user_prompt = msg.get("content") for msg in prompt if msg.get("role") == "user"
-            doc.add_heading("User Prompt", level=2)
-            doc.add_paragraph(user_prompt, style="Normal")
 
-            # --- RESPONSE ---
-            doc.add_heading("Assistant Response", level=2)
-            response_paragraph = doc.add_paragraph(response, style="Normal")
-            response_paragraph.paragraph_format.space_after = Pt(10)
+            user_prompt = prompt.get("prompt")
+            if user_prompt:
+                doc.add_heading("User Prompt", level=2)
+                doc.add_paragraph(user_prompt, style="Normal")
 
             # --- TOKEN USAGE ---
             doc.add_heading("Token Usage", level=2)
@@ -295,9 +681,9 @@ class ResponseManager:
             hdr_cells[2].text = "Total Tokens"
 
             val_cells = table.rows[1].cells
-            val_cells[0].text = str(tokens["prompt_tokens"])
-            val_cells[1].text = str(tokens["completion_tokens"])
-            val_cells[2].text = str(tokens["total_tokens"])
+            val_cells[0].text = str(tokens.get("prompt_tokens"))
+            val_cells[1].text = str(tokens.get("completion_tokens"))
+            val_cells[2].text = str(tokens.get("total_tokens"))
 
             # Adjust table formatting
             for row in table.rows:
@@ -305,18 +691,47 @@ class ResponseManager:
                     for paragraph in cell.paragraphs:
                         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
+                    # --- RESPONSE ---
+            if response:
+                doc.add_heading("Assistant Response", level=2)
+                response_paragraph = doc.add_paragraph(response, style="Normal")
+                response_paragraph.paragraph_format.space_after = Pt(10)
+
             doc.save(file_path)
             self.logger.info(f"[INFO] Saved formatted Word document to {file_path}.")
             return True
 
+        except FileNotFoundError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_docx] File path not found | Path: {file_path} | Error: {e} | Action: Check directory exists and is accessible")
+            return False
+        except PermissionError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_docx] Permission denied | File: {file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+            return False
+        except OSError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_docx] OS error saving DOCX | File: {file_path} | Error: {e} | Action: Check disk space and file system permissions")
+            return False
         except Exception as e:
-            self.logger.critical(f"Error saving Word document: {e}")
+            self.logger.critical(f"[ResponseManager.save_response_as_docx] Failed to save DOCX | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_json(self, prompt: str, response: str, tokens: dict, file_path: str) -> bool:
+    def save_response_as_json(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+        """
+        Save response as JSON file.
+
+        Args:
+            prompt: Original prompt dictionary
+            response: Generated response text
+            tokens: Token usage dictionary
+            file_path: Output JSON file path
+
+        Returns:
+            True if save successful, False otherwise
+        """
         try:
             if not os.path.isfile(file_path):
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            elif os.path.exists(file_path):
+                file_path = file_path.replace(".json", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.json")
 
             conversation_turn = {
                 "conversation_id": self.conversation_manager.conversation_id,
@@ -329,23 +744,53 @@ class ResponseManager:
                     data = json.load(f)
             else:
                 data = []
+
             data.append(conversation_turn)
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4)
+            utilities.write_json(file_path, data)
+
             self.logger.info(f"[INFO] Saved conversation history to {file_path}.")
             return True
+        except FileNotFoundError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_json] File path not found | Path: {file_path} | Error: {e} | Action: Check directory exists and is accessible")
+            return False
+        except PermissionError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_json] Permission denied | File: {file_path} | Error: {e} | Action: Close file if open, check folder write permissions")
+            return False
+        except json.JSONDecodeError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_json] Invalid JSON in existing file | File: {file_path} | Error: {e} | Action: Delete or fix existing JSON file")
+            return False
+        except OSError as e:
+            self.logger.critical(f"[ResponseManager.save_response_as_json] OS error saving JSON | File: {file_path} | Error: {e} | Action: Check disk space and file system permissions")
+            return False
         except Exception as e:
-            self.logger.critical(f"Error saving conversation history: {e}")
+            self.logger.critical(f"[ResponseManager.save_response_as_json] Failed to save JSON | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
 
 class TokenTracker:
-    def __init__(self, token_limit):
-        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
-        self.token_limit = token_limit
-        self.token_tracker = []
+    """Tracks token usage across API calls and enforces token limits."""
 
-    def get_response_usage(self, response):
+    def __init__(self, token_limit: int) -> None:
+        """
+        Initialize token tracker.
+
+        Args:
+            token_limit: Maximum total tokens allowed across all calls
+        """
+        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
+        self.token_limit: int = token_limit
+        self.token_tracker: List[Dict[str, int]] = []
+
+    def get_response_usage(self, response: object) -> Dict[str, int]:
+        """
+        Extract token usage from API response.
+
+        Args:
+            response: OpenAI API response object
+
+        Returns:
+            Dictionary with prompt_tokens, completion_tokens, total_tokens
+        """
         prompt_tokens = response.usage.prompt_tokens
         completion_tokens = response.usage.completion_tokens
         total_tokens = response.usage.total_tokens
@@ -355,85 +800,109 @@ class TokenTracker:
             'total_tokens': total_tokens
         }
 
-    def _update_token_usage(self, response):
+    def _update_token_usage(self, response: object) -> Dict[str, int]:
+        """
+        Update tracker with new response token usage.
+
+        Args:
+            response: OpenAI API response object
+
+        Returns:
+            Token usage dictionary for this response
+        """
         token_usage = self.get_response_usage(response)
         self.token_tracker.append(token_usage)
         return token_usage
 
-    def _check_token_limit(self, total_tokens: int):
+    def _check_token_limit(self, total_tokens: int) -> bool:
+        """
+        Check if token limit has been exceeded.
+
+        Args:
+            total_tokens: Total tokens used so far
+
+        Returns:
+            True if limit exceeded, False otherwise
+        """
         if total_tokens >= self.token_limit:
+            self.logger.info("Run has gone over the token limit across all bulk turns. Ending the program.")
             return True
         else:
-            self.logger.info("Run has gone over the token limit across all bulk turns. Ending the program.")
             return False
 
     @property
-    def total_token_usage(self):
+    def total_token_usage(self) -> int:
+        """
+        Calculate total tokens used across all tracked responses.
+
+        Returns:
+            Total token count
+        """
         total_tokens = 0
         for turn in self.token_tracker:
-            total_tokens += turn['total_tokens']
+            total_tokens += turn.get('total_tokens', 0)
         return total_tokens
 
-class Conversation(ConversationManager):
-    def __init__(self, client, config):
-        super().__init__(client, config.CONVERSATION_ID)
-        self.config = config
-        self.stateless = self.config.STATELESS
-        self.create_conversation = self.config.CREATE_CONVERSATION
-        self.use_existing_conversation = self.config.USE_EXISTING_CONVERSATION
-        self.file_path = self.config.CONVERSATION_HISTORY_PATH
-        self.conversation_id = self.config.CONVERSATION_ID
-        self.conversation_history = self.get_conversation(self.conversation_id)
-
-    def conversation_state_decision(self):
-        '''
-        If a conversation_id exists → load it.
-
-        If not, and “track_conversation” is true → create a new one.
-
-        If stateless → skip all conversation creation.
-        '''
-        conversation = None
-
-        if self.stateless:
-            self.logger.info("Stateless mode enabled. Skipping conversation management.")
-
-        elif self.conversation_id and self.use_existing_conversation:
-            conversation = self.get_conversation(self.conversation_id)
-            self.logger.info(f"Loaded existing conversation with ID: {self.conversation_id}")
-
-        elif self.create_conversation:
-            conversation = self.create_conversation()
-            self.logger.info(f"Created new conversation with ID: {conversation['id']}")
-            self.conversation_id = conversation['id']
-
-        return conversation 
-
-
 class ConversationManager:
-    def __init__(self, client, conversation_id: Optional[str] = None):
+    """Manages OpenAI conversation API operations."""
+    def __init__(self, client: OpenAI, conversation_id: Optional[str] = None) -> None:
+        """
+        Initialize conversation manager.
+
+        Args:
+            client: OpenAI client instance
+            conversation_id: Optional existing conversation ID
+        """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
-        self.conversation_id = conversation_id
         self.client = client
 
-    def create_conversation(self, metadata: dict, items: dict):
+    def create_conversation(self, metadata: Dict[str, Any], items: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Create a new conversation with metadata and initial items.
+
+        Args:
+            metadata: Dictionary of metadata key-value pairs
+            items: Dictionary of initial conversation items
+
+        Returns:
+            Created conversation object
+        """
         conversation = self.client.conversations.create(
                           metadata=metadata,
                           items=items
                         )
         return conversation
 
-    def get_conversation(self, conversation_id: Optional[str] = None):
+    def get_conversation(self, conversation_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """
+        Retrieve an existing conversation by ID.
+
+        Args:
+            conversation_id: ID of conversation to retrieve
+
+        Returns:
+            Conversation object if found, None otherwise
+        """
         if not conversation_id:
-            return None 
+            return None
 
         conversation = self.client.conversations.retrieve(conversation_id)
         return conversation
 
-    def _check_metadata_length(self, truncate: bool, metadata: dict) -> bool:
+    def _check_metadata_length(self, truncate: bool, metadata: Dict[str, Any]) -> Union[bool, Dict[str, Any]]:
+        """
+        Validate and optionally truncate metadata to API limits.
+
+        Args:
+            truncate: Whether to auto-truncate oversized metadata
+            metadata: Metadata dictionary to validate
+
+        Returns:
+            Validated metadata dict if successful, False if validation fails
+        """
         if len(metadata) > 16:
             if not truncate:
-                self.logger.error("Cannot update conversation. Metadata exceeds maximum of 16 key-value pairs. Set truncate = True or alter metadata.")
+                self.logger.error(f"[ConversationManager._check_metadata_length] Too many metadata entries | Count: {len(metadata)} | Max: 16 | Action: Set truncate=True or reduce metadata to 16 key-value pairs")
                 return False
 
             metadata =  {k: v for i, (k, v) in enumerate(metadata.items()) if i < 16}
@@ -441,21 +910,21 @@ class ConversationManager:
         for key, value in metadata.items():
             if len(key) > 64:
                 if not truncate:
-                    self.logger.error(f"Cannot update conversation. Key '{key}' exceeds maximum length of 64. Set truncate = True or alter metadata.")
+                    self.logger.error(f"[ConversationManager._check_metadata_length] Metadata key too long | Key: '{key}' | Length: {len(key)} | Max: 64 | Action: Set truncate=True or shorten key name")
                     return False
 
                 metadata = {k[:64]: v for k, v in metadata.items()}
 
             if len(value) > 512:
                 if not truncate:
-                    self.logger.error(f"Cannot update conversation. Value for key '{key}' exceeds maximum length of 512. Set truncate = True or alter metadata.")
+                    self.logger.error(f"[ConversationManager._check_metadata_length] Metadata value too long | Key: '{key}' | Value length: {len(value)} | Max: 512 | Action: Set truncate=True or shorten value")
                     return False
 
                 metadata[key] = value[:512]
 
         return metadata
 
-    def update_conversation(self, conversation_id: str, metadata: dict, truncate: bool = True):
+    def update_conversation(self, conversation_id: str, metadata: Dict[str, Any], truncate: bool = True) -> Union[bool, Dict[str, Any]]:
         '''
         Args:
                 conversation_id (str): The ID of the conversation to update.
@@ -474,12 +943,21 @@ class ConversationManager:
                         )
         return conversation
 
-    def delete_conversation(self, conversation_id: str):
+    def delete_conversation(self, conversation_id: str) -> bool:
+        """
+        Delete a conversation by ID.
+
+        Args:
+            conversation_id: ID of conversation to delete
+
+        Returns:
+            True if deletion successful
+        """
         self.client.conversations.delete(conversation_id)
         return True
 
-    def conversation_items(self, conversation_id: str, limit: int = 20, after: Optional[str] = None, 
-                                 include: Optional[list] = None, order: Optional[str] = None):
+    def conversation_items(self, conversation_id: str, limit: int = 20, after: Optional[str] = None,
+                                 include: Optional[List[str]] = None, order: Optional[str] = None) -> object:
         '''
         Args:
         conversation_id (str): The ID of the conversation to retrieve items from.
@@ -498,24 +976,19 @@ class ConversationManager:
         items = self.client.conversations.items.list(conversation_id, limit=limit, after=after, include=include, order=order)
         return items
 
-    def create_conversation_item(self, conversation_id: str, role: str, content: str, type_: str):
-        '''
+    def create_conversation_item(self, conversation_id: str, role: str, content: str, type_: str) -> object:
+        """
+        Create a new item in a conversation.
+
         Args:
-        conversation_id (str): The ID of the conversation to add an item to.
-        role (string, required): The role of the message input. One of user, assistant, system, or developer.
-        content (string, required): The content of the message input.
-        type_ (string, required): The type of the message input. One of text, image, or audio.
-   
- 
-        self.client.conversations.items.create(conversation_id, item)
-                                    file_search_call.results: Search results of the file search tool call.
-                                    message.input_image.image_url: Image urls from the input message.
-                                    message.output_text.logprobs: Logprobs with assistant messages.
-                                    reasoning.encrypted_content: Encrypted version of reasoning tokens.
+            conversation_id: ID of the conversation to add item to
+            role: Role of message sender (user, assistant, system, or developer)
+            content: Content of the message
+            type_: Type of content (text, image, or audio)
 
-
-        '''
- 
+        Returns:
+            Created item object
+        """
         if type_.lower() == "text":
             content = [{"type": type_, "text": content}]
         elif type_.lower() == "image":
@@ -523,7 +996,7 @@ class ConversationManager:
         elif type_.lower() == "audio":
             content = [{"type": type_, "audio_url": "<url>"}]
         else:
-            content = [{"type": "text", "text": input_}]
+            content = [{"type": "text", "text": content}]
 
         items = self.client.conversations.items.create(
           
@@ -537,15 +1010,89 @@ class ConversationManager:
           ],
           include=["web_search_call.action.sources"]
         )
-      return items
+        return items
 
-    def retrieve_item(self, conversation_id:str, item_id:str):
-        item = client.conversations.items.retrieve(conversation_id, item_id)
+    def retrieve_item(self, conversation_id: str, item_id: str) -> object:
+        """
+        Retrieve a specific item from a conversation.
+
+        Args:
+            conversation_id: ID of the conversation
+            item_id: ID of the item to retrieve
+
+        Returns:
+            Item object
+        """
+        item = self.client.conversations.items.retrieve(conversation_id, item_id)
         return item
 
-    def delete_item(self, conversation_id, item_id):
-        conversation = client.conversations.items.delete(conversation_id, item_id)
+    def delete_item(self, conversation_id: str, item_id: str) -> object:
+        """
+        Delete an item from a conversation.
+
+        Args:
+            conversation_id: ID of the conversation
+            item_id: ID of the item to delete
+
+        Returns:
+            Updated conversation object
+        """
+        conversation = self.client.conversations.items.delete(conversation_id, item_id)
         return conversation 
+
+
+class Conversation(ConversationManager):
+    """
+    Handles conversation state management and decision logic.
+
+    Determines whether to create new conversations, use existing ones,
+    or operate in stateless mode.
+    """
+
+    def __init__(self, client: OpenAI, config: object) -> None:
+        """
+        Initialize conversation handler.
+
+        Args:
+            client: OpenAI client instance
+            config: Configuration object with conversation settings
+        """
+        super().__init__(client, config.get("CONVERSATION_ID"))
+        self.config = config
+        self.stateless = self.config.get("STATELESS")
+        self.create_conversation = self.config.get("CREATE_CONVERSATION")
+        self.use_existing_conversation = self.config.get("USE_EXISTING_CONVERSATION")
+        self.conversation_id = config.get("CONVERSATION_ID")
+        self.conversation_history = self.get_conversation(self.conversation_id)
+
+    def conversation_state_decision(self) -> Optional[Dict[str, Any]]:
+        """
+        Determine conversation state and return appropriate conversation object.
+
+        Returns:
+            Conversation dict if created/loaded, None if stateless mode
+
+        Notes:
+            - Returns None in stateless mode
+            - Loads existing conversation if ID provided and use_existing_conversation=True
+            - Creates new conversation if create_conversation=True
+        """
+        conversation = None
+
+        if self.stateless:
+            self.logger.info("Stateless mode enabled. Skipping conversation management.")
+
+        elif self.conversation_id and self.use_existing_conversation:
+            conversation = self.get_conversation(self.conversation_id)
+            self.logger.info(f"Loaded existing conversation with ID: {self.conversation_id}")
+
+        elif self.create_conversation:
+            conversation = self.create_conversation()
+            self.logger.info(f"Created new conversation with ID: {conversation['id']}")
+            self.conversation_id = conversation['id']
+
+        return conversation 
+
 
 
 def main():
@@ -569,7 +1116,7 @@ def main():
 
     directory = Path(__file__).parent
     config_file_path = os.path.join(directory, "config/config.py")
-    ChatGPT = ChatGPTLLM(config_file_path=config_file_path)
+    ChatGPT = BulkChatGPTLLM(config_file_path=config_file_path)
 
 
 if __name__ == "__main__":

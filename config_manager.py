@@ -92,15 +92,13 @@ class UserConfig(BaseSettings):
     MAX_LENGTH: int
     SEED: int
     API_KEY: SecretStr  # Use SecretStr for sensitive data
-    CONVERSATION_ID: Optional[str] = None
+
     PRESENCE_PENALTY: Optional[float] = None
     FREQUENCY_PENALTY: Optional[float] = None
-    CREATE_CONVERSATION: bool = True
-    USE_EXISTING_CONVERSATION: bool = False
-    STATELESS: bool = False
 
-    # Streaming responses
-    STREAM: bool = False
+    RESPONSE_FORMAT: str 
+    TOKEN_LIMIT: int 
+    TOKEN_LIMIT_OVERRIDE: bool
 
 
     # =========================================================================
