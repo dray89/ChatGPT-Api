@@ -1,3 +1,3 @@
-﻿prompt,system_instructions,model_name,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS
-What is the capital of France,You are a geography assistant. You provide users with capitals of countries,gpt-4o,,TRUE,FALSE,FALSE
-What is the capital of GB,You are a geography assistant. You provide users with capitals of countries,gpt-4o,,TRUE,FALSE,FALSE
+﻿PROMPT,SYSTEM_INSTRUCTIONS,MODEL_NAME,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS,TEMPERATURE,TOP_P,MAX_TOKENS
+What is the capital of France,You are a geography assistant. You provide users with capitals of countries,gpt-4o,,TRUE,FALSE,FALSE,1,0.95,500
+What is the capital of GB,You are a geography assistant. You provide users with capitals of countries,gpt-4o,,TRUE,FALSE,FALSE,1,0.95,500

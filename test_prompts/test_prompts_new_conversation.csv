@@ -1,0 +1,6 @@
+PROMPT,SYSTEM_INSTRUCTIONS,MODEL_NAME,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS,TEMPERATURE,TOP_P,MAX_TOKENS
+Tell me about Python programming.,You are a programming instructor. Provide clear explanations with examples.,gpt-4o,,TRUE,FALSE,FALSE,0.7,0.9,1000
+What is machine learning?,You are an AI expert. Explain concepts clearly and provide real-world applications.,gpt-4o,,TRUE,FALSE,FALSE,0.6,0.95,1500
+Explain how blockchain works.,You are a blockchain specialist. Break down complex concepts into simple explanations.,gpt-4o,,TRUE,FALSE,FALSE,0.5,0.9,1200
+What is the difference between DNA and RNA?,You are a biology professor. Provide detailed scientific explanations.,gpt-4o,,TRUE,FALSE,FALSE,0.4,0.9,800
+How do electric cars work?,You are an automotive engineer. Explain technical concepts in an accessible way.,gpt-4o,,TRUE,FALSE,FALSE,0.6,0.95,1000

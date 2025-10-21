@@ -1,0 +1,38 @@
+[
+  {
+    "PROMPT": "What is artificial intelligence?",
+    "SYSTEM_INSTRUCTIONS": "You are an AI expert. Provide comprehensive explanations.",
+    "MODEL_NAME": "gpt-4o",
+    "CONVERSATION_ID": "",
+    "CREATE_CONVERSATION": true,
+    "USE_EXISTING_CONVERSATION": false,
+    "STATELESS": false,
+    "TEMPERATURE": 0.7,
+    "TOP_P": 0.9,
+    "MAX_TOKENS": 1000
+  },
+  {
+    "PROMPT": "Explain the greenhouse effect.",
+    "SYSTEM_INSTRUCTIONS": "You are an environmental scientist.",
+    "MODEL_NAME": "gpt-4o",
+    "CONVERSATION_ID": "",
+    "CREATE_CONVERSATION": true,
+    "USE_EXISTING_CONVERSATION": false,
+    "STATELESS": false,
+    "TEMPERATURE": 0.6,
+    "TOP_P": 0.95,
+    "MAX_TOKENS": 1200
+  },
+  {
+    "PROMPT": "What is the capital of Japan?",
+    "SYSTEM_INSTRUCTIONS": "You are a geography expert.",
+    "MODEL_NAME": "gpt-4o",
+    "CONVERSATION_ID": "",
+    "CREATE_CONVERSATION": false,
+    "USE_EXISTING_CONVERSATION": false,
+    "STATELESS": true,
+    "TEMPERATURE": 0.3,
+    "TOP_P": 0.9,
+    "MAX_TOKENS": 300
+  }
+]

@@ -1,0 +1,6 @@
+PROMPT,SYSTEM_INSTRUCTIONS,MODEL_NAME,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS,TEMPERATURE,TOP_P,MAX_TOKENS
+What is the capital of France?,You are a geography expert. Provide accurate and concise answers.,gpt-4o,,FALSE,FALSE,TRUE,0.7,0.9,500
+Explain the theory of relativity in simple terms.,You are a physics teacher. Explain complex topics in simple language.,gpt-4o,,FALSE,FALSE,TRUE,0.5,0.95,1000
+Write a haiku about autumn.,You are a creative poet. Write beautiful and evocative poetry.,gpt-4o,,FALSE,FALSE,TRUE,1.0,0.95,200
+What are the primary colors?,You are an art teacher. Provide clear and educational answers.,gpt-4o,,FALSE,FALSE,TRUE,0.3,0.9,300
+Calculate 15% of 240.,You are a math tutor. Show your work step by step.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,400

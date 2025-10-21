@@ -1,0 +1,11 @@
+PROMPT,SYSTEM_INSTRUCTIONS,MODEL_NAME,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS,TEMPERATURE,TOP_P,MAX_TOKENS
+What is 2+2?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 3+3?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 4+4?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 5+5?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 6+6?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 7+7?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 8+8?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 9+9?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 10+10?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50
+What is 11+11?,You are a math tutor.,gpt-4o,,FALSE,FALSE,TRUE,0.1,0.9,50

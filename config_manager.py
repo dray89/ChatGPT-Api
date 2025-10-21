@@ -75,27 +75,11 @@ class UserConfig(BaseSettings):
 
 
     """
-    MODEL_NAME: str
     PROMPT_FILE_PATH: str | bytes | os.PathLike
     OUTPUT_FILE_PATH: str | bytes | os.PathLike
-    # Put in your own model parameters here
-    TEMPERATURE: float
-    TOP_P: float
-    REPETITION_PENALTY: float
-    DO_SAMPLE: bool
-    EARLY_STOPPING: bool
-    NO_REPEAT_NGRAM_SIZE: int
-    NUM_BEAMS: int
-    PAST_PRESENT_SHARE_BUFFER: float
-    MIN_LENGTH: int
-    MAX_TOKENS: int
-    MAX_LENGTH: int
     API_KEY: SecretStr  # Use SecretStr for sensitive data
-
-    RESPONSE_FORMAT: str 
-    TOKEN_LIMIT: int 
+    MAX_OVERALL_TOKEN_LIMIT: int 
     TOKEN_LIMIT_OVERRIDE: bool
-
 
     # =========================================================================
     # Authentication & Security (with aliases)
@@ -116,83 +100,7 @@ class UserConfig(BaseSettings):
         populate_by_name=True,  # Allow both field names and aliases
     )
 
-    @model_validator(mode='after')
-    def custom_validation(self):
-        """Custom validation logic after initialization."""
-        self.validate_temperature()
 
-        self.validate_topp()
-
-        self.validate_repetition_penalty()
-
-        self.validate_max_tokens()
-
-        self.validate_length()
-
-        self.validate_num_beams()
-
-        return self
-
-    def validate_ngram_size(self):
-        """Ensure NO_REPEAT_NGRAM_SIZE is >= 0."""
-        if self.NO_REPEAT_NGRAM_SIZE is not None and self.NO_REPEAT_NGRAM_SIZE < 0:
-            raise ValueError('NO_REPEAT_NGRAM_SIZE must be >= 0')
-        return self
-
-    def validate_num_beams(self):
-        """Ensure NUM_BEAMS is > 0."""
-        if self.NUM_BEAMS is not None and self.NUM_BEAMS <= 0:
-            raise ValueError('NUM_BEAMS must be > 0')
-        return self
-
-    def validate_repetition_penalty(self):
-        """Ensure REPETITION_PENALTY is >= 1."""
-        if self.REPETITION_PENALTY is not None and self.REPETITION_PENALTY < 1:
-            raise ValueError('REPETITION_PENALTY must be >= 1')
-        return self
-
-    def validate_max_tokens(self):
-        """Ensure MAX_TOKENS is > 0."""
-        if self.MAX_TOKENS is not None and self.MAX_TOKENS <= 0:
-            raise ValueError('MAX_TOKENS must be > 0')
-        return self
-
-    def validate_topp(self):
-        """Ensure TOP_P is between 0 and 1."""
-        if self.TOP_P is not None and (self.TOP_P < 0 or self.TOP_P > 1):
-            raise ValueError('TOP_P must be between 0 and 1')
-        return self
-    
-    def validate_temperature(self):
-        """Ensure TEMPERATURE is between 0 and 1."""
-        if self.TEMPERATURE is not None and (self.TEMPERATURE < 0 or self.TEMPERATURE > 2):
-            raise ValueError('TEMPERATURE must be between 0 and 2')
-        return self
-
-    def validate_length(self):
-        """Ensure MAX_LENGTH is greater than or equal to MIN_LENGTH."""
-        # If MAX_LENGTH is not set, no need to compare
-        if not self.MAX_LENGTH:
-            return True
-
-        # if MAX_LENGTH IS NEGATIVE OR ZERO, RAISE ERROR
-        if not self.MAX_LENGTH > 0:
-            raise ValueError('MAX_LENGTH must be greater than 0')
-
-        # If MIN_LENGTH is not set, no need to compare
-        if not self.MIN_LENGTH:
-            return True
-
-        # If MIN_LENGTH is negative or zero, raise error
-        if not self.MIN_LENGTH > 0:
-            raise ValueError('MIN_LENGTH must be greater than 0')
-
-        # Ensure MAX_LENGTH is greater than MIN_LENGTH
-        if self.MAX_LENGTH < self.MIN_LENGTH:
-            raise ValueError('MAX_LENGTH must be greater than MIN_LENGTH')
-
-        # All validations passed
-        return self
 
 
 

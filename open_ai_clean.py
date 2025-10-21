@@ -30,6 +30,19 @@ class APIManager:
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.api_key: str = api_key
         self.client: OpenAI = self.instantiate_gpt(self.api_key.get_secret_value())
+        self.response_api : Optional[object] = self.client.responses
+        self.conversations_api : Optional[object] = self.conversations_api()
+
+    def conversations_api(self) -> object:
+        """
+        Access the conversations API endpoint.
+        Returns:
+            Conversations API object
+        """
+        if not hasattr(self.client, "conversations"):
+            return self.client.beta.conversations
+        else:
+            return self.client.conversations
 
     def instantiate_gpt(self, api_key: str) -> OpenAI:
         """Create OpenAI client instance."""
@@ -48,16 +61,12 @@ class ChatGPTLLM:
 
         self.config_file_path: Union[str, bytes, os.PathLike] = config_file_path
         self.config = self._load_config(config_file_path)
-        
-        self.client: OpenAI = APIManager(self.config.API_KEY).client
-        self.tracker = TokenTracker(self.config.TOKEN_LIMIT)
+        self.api_manager = APIManager(self.config.API_KEY)
+        self.client: OpenAI = self.api_manager.client
+        self.tracker = TokenTracker(self.config.MAX_OVERALL_TOKEN_LIMIT)
 
-        self.model_name: str = self.config.MODEL_NAME
-
-        self.response_manager = ResponseManager(response_format=self.config.RESPONSE_FORMAT)
-        self.conversation_manager: Optional[Conversation] = None
-        self.conversation_history: Optional[dict] = None
-        self.response_api : Optional[object] = self.client.responses
+        self.response_manager = None
+        self.conversation_manager = None
 
     def _load_config(self, config_file_path: Union[str, bytes, os.PathLike]) -> object:
         """
@@ -102,26 +111,44 @@ class ChatGPTLLM:
 
     def _format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
         try:
-            if self.config.STATELESS:
+            if prompt.get("STATELESS"):
                 return self.old_api_format_prompt(prompt)
             else:
                 return self.new_api_format_prompt(prompt)
         except Exception as e:
             self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
-            input_message = []
+            return str(prompt)
 
-    def new_api_format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
+    def new_api_format_prompt(self, prompt: dict, type_: Optional[str] = "text") -> List[Dict[str, str]]:
+        '''
+        supported type values:  'code_interpreter_call', 
+                                'computer_call', 
+                                'computer_call_output', 
+                                'file_search_call', 
+                                'function_call', 
+                                'function_call_output', 
+                                'image_generation_call', 
+                                'item_reference', 
+                                'local_shell_call', 
+                                'local_shell_call_output', 
+                                'message', 'reasoning', and 'web_search_call'."
 
-        input_message = [
-            {
-                "role": "system",
-                "content": [{"type": "input_text", "text": prompt.get("system_instructions", "")}],
-            },
-            {
-                "role": "user",
-                "content": [{"type": "input_text", "text": prompt.get("prompt", "")}],
-            },
-        ]
+        '''
+        if "text" in type_.lower():
+            content = [{"type": "input_text", "text": prompt.get("PROMPT", "")}]
+        else:
+            pass  # Extend for other types as needed
+
+        input_message =  {
+               "instructions": prompt.get("SYSTEM_INSTRUCTIONS", ""),
+               "input": [
+                        {"type": "message", 
+                          "role": "user", 
+                          "content": content
+
+            }
+               ]
+            }
         return input_message
 
     def old_api_format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
@@ -138,29 +165,15 @@ class ChatGPTLLM:
         input_message=[
                     {
                         "role": "system",
-                        "content": prompt.get("system_instructions", "")
+                        "content": prompt.get("SYSTEM_INSTRUCTIONS", "")
                     },
                     {
                         "role": "user",
-                        "content": prompt.get("prompt", "")
+                        "content": prompt.get("PROMPT", "")
                     }
                 ]
 
         return input_message
-
-    def request_status(self, conversation_id: str, run_id: str) -> object:
-        """
-        Retrieve the status of a conversation run.
-
-        Args:
-            conversation_id: ID of the conversation
-            run_id: ID of the run to check status for
-
-        Returns:
-            Run status object from OpenAI API
-        """
-        status = self.conversation_manager.conversations_api.retrieve(conversation_id, run_id)
-        return status
 
     def get_response(self, prompt: Dict[str, str]) -> Optional[object]:
         """
@@ -174,43 +187,25 @@ class ChatGPTLLM:
 
         Raises:
             Exception: If API call fails
-        """
-        formatted_prompt = self._format_prompt(prompt)
-        
 
-        self.conversation_manager = Conversation(self.client, prompt, self.config)
-        self.conversation_history = self.conversation_manager.conversation_history
+
+        """
+        model_name = prompt.get("MODEL_NAME")
+        formatted_prompt = self._format_prompt(prompt)
 
         try:
+            self.conversation_manager = Conversation(self.api_manager.conversations_api, prompt)
+            self.response_manager = ResponseManager(prompt, self.api_manager.response_api)
             conversation = self.conversation_manager.conversation_state_decision()
             if not conversation:
-                response_format = {"type": "json"} if self.config.RESPONSE_FORMAT.lower() == 'json' else {"type": "text"}
-                response = self.client.chat.completions.create(model=self.model_name,
-                                                     messages=formatted_prompt,
-                                                     temperature=self.config.TEMPERATURE,
-                                                     top_p=self.config.TOP_P,
-                                                     max_tokens=self.config.MAX_TOKENS,
-                                                     stream= False,
-                                                     response_format= response_format,
-                                                    )
-                return response
+                return self.response_manager.get_old_api_response(formatted_prompt)
 
-            for message in formatted_prompt:
-                response_format = {"type": "json_object"} if self.config.RESPONSE_FORMAT.lower() == "json" else {"type": "input_text"}
-                self.conversation_manager.create_conversation_item(conversation_id = conversation.id, role= message.get("role"), content= message.get("content"), type_ = "text")
+            #for message in formatted_prompt:
+                #self.conversation_manager.create_conversation_item(conversation_id = conversation.id, role= message.get("role"), content= message.get("content"), type_ = "text")
 
-            run =  self.response_api.create(
-                            conversation.id,
-                            model=self.model_name,
-                            temperature=self.config.TEMPERATURE,
-                            top_p=self.config.TOP_P,
-                            max_output_tokens=self.config.MAX_TOKENS,
-                            stream= False,
-                            format=self.config.RESPONSE_FORMAT,
-                        )
-           
+            run = self.response_manager.get_new_api_response(formatted_prompt, model_name, conversation.id)
 
-            status = self.request_status(conversation_id, run.id)
+            status = self.response_manager.get_response_object(run.id)
             return status 
 
         except Exception as e:
@@ -233,12 +228,11 @@ class ChatGPTLLM:
         if not conversation_id:
             response = status.choices[0].message.content
             cleaned_response = self.response_manager.clean_response(response)
-            token_usage = self.tracker._update_token_usage(status) #Update the class with token usage during the run, not just this response
-            response_usage = self.tracker.get_response_usage(status) #Get token usage for this response only
+            response_usage = self.tracker._update_token_usage(status, api="old") #Update the class with token usage during the run, not just this response
+ 
             
-
         elif conversation_id:
-            if not status:
+            if status.status != "completed":
                 self.logger.error(f"[ChatGPTLLM.convert_response_to_text] No status returned from conversation API | Conversation ID: {conversation_id} | Action: Check if conversation run completed successfully")
                 return ""
 
@@ -248,13 +242,12 @@ class ChatGPTLLM:
             cleaned_response = self.response_manager.clean_response(response)
             self.logger.info(f"[INFO] Received response from model: {cleaned_response}.")
                     
-            token_usage = self.tracker._update_token_usage(response) #Update the class with token usage during the run, not just this response
-            response_usage = self.tracker.get_response_usage(response) #Get token usage for this response only
+            response_usage = self.tracker._update_token_usage(status, api="new") #Update the class with token usage during the run, not just this response
                 
             # Save conversation turn at the end
             #Record only the token usage for this response
         
-        self.response_manager.save_response(prompt, cleaned_response, response_usage, output_file_path)
+        self.response_manager.save_response(prompt, cleaned_response, response_usage,  conversation_id, output_file_path)
 
         return cleaned_response
 
@@ -278,6 +271,16 @@ class BulkChatGPTLLM(ChatGPTLLM):
         self.number_of_prompts: int = len(self.prompts)
         self.responses: List[Optional[str]] = self.get_bulk_responses()
 
+    def get_file_name(self, file_name: str, num: int) -> str:
+        if self.number_of_prompts <= 99:
+            name = f"{num:02d}_" + file_name
+        elif self.number_of_prompts > 99 and self.number_of_prompts < 1000:
+            name = f"{num:03d}_" + file_name
+        else:
+            name = f"{num:04d}_" + file_name
+
+        return name 
+
     def get_bulk_responses(self) -> List[Optional[str]]:
         """
         Process all prompts and collect responses.
@@ -296,12 +299,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
         for prompt in self.prompts:
             num += 1
             
-            if self.number_of_prompts <= 99:
-                name = f"{num:02d}_" + file_name
-            elif self.number_of_prompts > 99 and self.number_of_prompts < 1000:
-                name = f"{num:03d}_" + file_name
-            else:
-                name = f"{num:04d}_" + file_name
+            name = self.get_file_name(file_name, num)
 
             path = os.path.join(os.path.dirname(output_file_path), name)
             file_names.append(path)
@@ -479,16 +477,55 @@ class BulkChatGPTLLM(ChatGPTLLM):
 class ResponseManager:
     """Manages response cleaning and saving to various file formats."""
 
-    def __init__(self, response_format: str) -> None:
+    def __init__(self, prompt: Dict[str, str], response_api: OpenAI) -> None:
         """
         Initialize response manager.
 
         Args:
             response_format: Format of responses ('json' or 'text')
         """
+        
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
-        self.response_format = response_format
         self.timestamp: datetime = datetime.now()
+        self.response_api : object =  response_api
+        self.prompt = prompt 
+
+    def get_response_object(self, _id: str) -> object:
+        return self.response_api.retrieve(_id)
+
+    def get_old_api_response(self, model_name: str, formatted_prompt: Dict[str, str]) -> Optional[object]:
+        """
+        Get response from ChatGPT model using old API format.
+        Args:
+            prompt: Dictionary containing 'system_instructions' and 'prompt' keys
+
+        Returns:
+            Response object from OpenAI API
+        """
+        _format = "text"
+        response_format = {"type": "json"} if _format.lower() == 'json' else {"type": "text"}
+        response = self.client.chat.completions.create(model=model_name,
+                                                messages=formatted_prompt,
+                                                temperature=self.prompt.get("TEMPERATURE"),
+                                                top_p=self.prompt.get("TOP_P"),
+                                                max_tokens=self.prompt.get("MAX_TOKENS"),
+                                                stream= False,
+                                                response_format= response_format,
+                                            )
+        return response
+
+    def get_new_api_response(self, formatted_prompt, model_name: str, conversation_id: str) -> Optional[object]:
+        run =  self.response_api.create(
+                instructions= formatted_prompt["instructions"],
+                input= formatted_prompt["input"],
+                conversation=conversation_id,
+                model=model_name,
+                temperature=self.prompt.get("TEMPERATURE"),
+                top_p=self.prompt.get("TOP_P"),
+                max_output_tokens=self.prompt.get("MAX_TOKENS"),
+                stream= False,
+            )
+        return run
 
     def clean_json(self, response: str) -> Dict[str, Any]:
         """
@@ -537,7 +574,7 @@ class ResponseManager:
 
         return cleaned
 
-    def clean_response(self, response: str) -> Union[str, Dict[str, Any]]:
+    def clean_response(self, response: str, response_format: str = "text") -> Union[str, Dict[str, Any]]:
         """
         Clean response based on configured format.
 
@@ -547,13 +584,16 @@ class ResponseManager:
         Returns:
             Cleaned response (string for text, dict for JSON)
         """
-        if self.response_format == "json":
+        if response_format == "json":
             return self.clean_json(response)
-        elif self.response_format == "text":
+        elif response_format == "text":
             return self.clean_text(response)
+        elif response_format == "csv":
+            return self.clean_json(response)
+
         return self.clean_text(response)
 
-    def save_response(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+    def save_response(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
         """
         Save response to file based on file extension.
 
@@ -568,18 +608,18 @@ class ResponseManager:
         """
                     # --- SAVE FILE ---
         if file_path.endswith(".docx") or file_path.endswith(".doc"):
-            self.save_response_as_docx(prompt, response, tokens, file_path)
+            self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
         elif file_path.endswith(".csv"):
-            self.save_response_as_csv(prompt, response, tokens, file_path)
+            self.save_response_as_csv(prompt, response, tokens, conversation_id, file_path)
         elif file_path.endswith(".json"):
-            self.save_response_as_json(prompt, response, tokens, file_path)
+            self.save_response_as_json(prompt, response, tokens, conversation_id, file_path)
         else:
             ext = file_path.split(".")[-1]
             self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: .{ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
             file_path = file_path[:-len(ext)] + "docx"
-            self.save_response_as_docx(prompt, response, tokens, file_path)
+            self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
 
-    def save_response_as_csv(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+    def save_response_as_csv(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
         """
         Save response as CSV file.
 
@@ -597,16 +637,16 @@ class ResponseManager:
                 utilities.ensure_directory_exists(file_path)
             elif os.path.exists(file_path):
                 file_path = utilities.add_timestamp_to_filename(file_path, self.timestamp)
-
             conversation_turn = {}
-            conversation_turn["system_instructions"] = prompt.get("system_instructions")
-            conversation_turn["user_prompt"] = prompt.get("prompt")
+            conversation_turn["system_instructions"] = prompt.get("SYSTEM_INSTRUCTIONS")
+            conversation_turn["user_prompt"] = prompt.get("PROMPT")
             conversation_turn["response"] = response
             conversation_turn["prompt_tokens"] = tokens.get("prompt_tokens")
             conversation_turn["completion_tokens"] = tokens.get("completion_tokens")
             conversation_turn["total_tokens"] = tokens.get("total_tokens")
+            conversation_turn["conversation_id"] = conversation_id
 
-            fieldnames = ["system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
+            fieldnames = ["conversation_id", "system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
 
             with open(file_path, "a", newline="") as csvfile:
                 writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
@@ -635,7 +675,7 @@ class ResponseManager:
             self.logger.critical(f"[ResponseManager.save_response_as_csv] Failed to save CSV | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_docx(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+    def save_response_as_docx(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
         """
         Save response as formatted Word document.
 
@@ -672,15 +712,20 @@ class ResponseManager:
             doc.add_paragraph(self.timestamp.strftime("%B %d, %Y %I:%M %p")).alignment = WD_ALIGN_PARAGRAPH.CENTER
             doc.add_paragraph().add_run().add_break()  # spacer
 
+            # --- CONVERSATION ID ---
+            if conversation_id:
+                doc.add_heading("Conversation ID", level=2)
+                doc.add_paragraph(conversation_id, style="Normal")
+
             # --- SYSTEM MESSAGE ---
-            system_msg = prompt.get("system_instructions")
+            system_msg = prompt.get("SYSTEM_INSTRUCTIONS")
             if system_msg:
                 doc.add_heading("System Message", level=2)
                 doc.add_paragraph(system_msg, style="Normal")
 
             # --- USER PROMPT ---
 
-            user_prompt = prompt.get("prompt")
+            user_prompt = prompt.get("PROMPT")
             if user_prompt:
                 doc.add_heading("User Prompt", level=2)
                 doc.add_paragraph(user_prompt, style="Normal")
@@ -704,7 +749,7 @@ class ResponseManager:
                     for paragraph in cell.paragraphs:
                         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-                    # --- RESPONSE ---
+            # --- RESPONSE ---
             if response:
                 doc.add_heading("Assistant Response", level=2)
                 response_paragraph = doc.add_paragraph(response, style="Normal")
@@ -727,7 +772,7 @@ class ResponseManager:
             self.logger.critical(f"[ResponseManager.save_response_as_docx] Failed to save DOCX | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_json(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], file_path: str) -> bool:
+    def save_response_as_json(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
         """
         Save response as JSON file.
 
@@ -747,7 +792,7 @@ class ResponseManager:
                 file_path = file_path.replace(".json", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.json")
 
             conversation_turn = {
-                "conversation_id": self.conversation_manager.conversation_id,
+                "conversation_id": conversation_id,
                 "prompt": prompt,
                 "response": response,
                 "tokens": tokens
@@ -792,9 +837,9 @@ class TokenTracker:
         """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.token_limit: int = token_limit
-        self.token_tracker: List[Dict[str, int]] = []
+        self.total_token_usage: int = 0
 
-    def get_response_usage(self, response: object) -> Dict[str, int]:
+    def get_response_usage(self, response: object, api: str) -> Dict[str, int]:
         """
         Extract token usage from API response.
 
@@ -804,16 +849,23 @@ class TokenTracker:
         Returns:
             Dictionary with prompt_tokens, completion_tokens, total_tokens
         """
-        prompt_tokens = response.usage.prompt_tokens
-        completion_tokens = response.usage.completion_tokens
+        if api == "old":
+            prompt_tokens = response.usage.prompt_tokens
+            completion_tokens = response.usage.completion_tokens
+
+        elif api == "new":
+            prompt_tokens = response.usage.input_tokens
+            completion_tokens =  response.usage.output_tokens 
+         
         total_tokens = response.usage.total_tokens
+
         return {
             'prompt_tokens': prompt_tokens,
             'completion_tokens': completion_tokens,
             'total_tokens': total_tokens
         }
 
-    def _update_token_usage(self, response: object) -> Dict[str, int]:
+    def _update_token_usage(self, response: object, api: str) -> Dict[str, int]:
         """
         Update tracker with new response token usage.
 
@@ -823,8 +875,8 @@ class TokenTracker:
         Returns:
             Token usage dictionary for this response
         """
-        token_usage = self.get_response_usage(response)
-        self.token_tracker.append(token_usage)
+        token_usage = self.get_response_usage(response, api)
+        self.total_token_usage += token_usage.get('total_tokens', 0)
         return token_usage
 
     def _check_token_limit(self, total_tokens: int) -> bool:
@@ -843,22 +895,9 @@ class TokenTracker:
         else:
             return False
 
-    @property
-    def total_token_usage(self) -> int:
-        """
-        Calculate total tokens used across all tracked responses.
-
-        Returns:
-            Total token count
-        """
-        total_tokens = 0
-        for turn in self.token_tracker:
-            total_tokens += turn.get('total_tokens', 0)
-        return total_tokens
-
 class ConversationManager:
     """Manages OpenAI conversation API operations."""
-    def __init__(self, client: OpenAI, conversation_id: Optional[str] = None) -> None:
+    def __init__(self, conversations_api: OpenAI, conversation_id: Optional[str] = None) -> None:
         """
         Initialize conversation manager.
 
@@ -867,19 +906,8 @@ class ConversationManager:
             conversation_id: Optional existing conversation ID
         """
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
-        self.client = client
-        self.conversations_api = self.conversations_api()
-
-    def conversations_api(self) -> object:
-        """
-        Access the conversations API endpoint.
-        Returns:
-            Conversations API object
-        """
-        if not hasattr(self.client, "conversations"):
-            return self.client.beta.conversations
-        else:
-            return self.client.conversations
+        self.conversation_id = conversation_id
+        self.conversations_api = conversations_api
 
     def create_conversation(self, metadata: Dict[str, Any], items: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
@@ -893,21 +921,12 @@ class ConversationManager:
             Created conversation object
         """
         metadata  = {
-        "MODEL_NAME": metadata.MODEL_NAME,
+        "MODEL_NAME": metadata.get("MODEL_NAME"),
         # Put in your own model parameters here
-        "TEMPERATURE": metadata.TEMPERATURE,
-        "TOP_P": metadata.TOP_P,
-        "MIN_LENGTH": metadata.MIN_LENGTH,
-        "MAX_TOKENS": metadata.MAX_TOKENS,
-        "MAX_LENGTH": metadata.MAX_LENGTH,
-
-        # Advanced Parameters
-        "REPETITION_PENALTY": metadata.REPETITION_PENALTY,
-        "DO_SAMPLE": metadata.DO_SAMPLE,
-        "EARLY_STOPPING": metadata.EARLY_STOPPING,
-        "NO_REPEAT_NGRAM_SIZE": metadata.NO_REPEAT_NGRAM_SIZE,
-        "NUM_BEAMS": metadata.NUM_BEAMS,
-        "PAST_PRESENT_SHARE_BUFFER": metadata.PAST_PRESENT_SHARE_BUFFER}
+        "TEMPERATURE": metadata.get("TEMPERATURE"),
+        "TOP_P": metadata.get("TOP_P"),
+        "MAX_TOKENS": metadata.get("MAX_TOKENS"),
+        }
 
         metadata = self._check_metadata_length(True, metadata)
 
@@ -1043,20 +1062,6 @@ class ConversationManager:
         Returns:
             Created item object
         """
-        if "text" in type_.lower():
-            content = [{"type": "input_text", "text": content}]
-        elif "image" in type_.lower():
-            content = [{"type": "input_image", "image_url": "<url>"}]
-        elif "audio" in type_.lower():
-            content = [{"type": "input_audio", "audio_url": "<url>"}]
-        elif "file" in type_.lower():
-            content = [{"type": "input_file", "file_url": "<url>"}]
-        elif "screenshot" in type_.lower():
-            content = [{"type": "computer_screenshot", "image_url": "<url>"}]
-        elif "summary" in type_.lower():
-            content = [{"type": "summary_text", "text": content}]
-        else:
-            content = [{"type": "input_text", "text": content}]
 
         items = self.conversations_api.items.create(
           
@@ -1084,7 +1089,7 @@ class ConversationManager:
             Item object
         """
 
-        item = self.conversations_api.items.retrieve(conversation_id, item_id)
+        item = self.conversations_api.items.retrieve(conversation_id=conversation_id, item_id=item_id)
 
         return item
 
@@ -1112,7 +1117,7 @@ class Conversation(ConversationManager):
     or operate in stateless mode.
     """
 
-    def __init__(self, client: OpenAI, prompt: object, config: object) -> None:
+    def __init__(self, client: OpenAI, prompt: object) -> None:
         """
         Initialize conversation handler.
 
@@ -1122,7 +1127,6 @@ class Conversation(ConversationManager):
             config: Configuration object with conversation settings
         """
         super().__init__(client, prompt.get("CONVERSATION_ID"))
-        self.config = config
         self.prompt = prompt
         self.stateless = self.prompt.get("STATELESS")
         self.create_new = self.prompt.get("CREATE_CONVERSATION")
@@ -1152,7 +1156,7 @@ class Conversation(ConversationManager):
             self.logger.info(f"Loaded existing conversation with ID: {self.conversation_id}")
 
         elif self.create_new:
-            conversation = self.create_conversation(metadata = self.config)
+            conversation = self.create_conversation(metadata = self.prompt)
             if getattr(conversation, "status", None) == "active":
                 self.logger.info(f"Created new conversation with ID: {conversation.id}")
 

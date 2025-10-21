@@ -5,7 +5,7 @@ import csv
 from charset_normalizer import detect
 from json import JSONDecodeError
 from async_logger import AsyncLogger
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 class PromptLoader:
     def __init__(self, prompt_file_path):
@@ -88,21 +88,17 @@ class PromptLoader:
 
     def str_to_bool(self, prompt: dict) -> bool:
 
-        true_values = ['true', '1', 'yes', 'on']
-        false_values = ['false', '0', 'no', 'off']
+        true_values = ['true', 'yes', 'on']
+        false_values = ['false', 'no', 'off']
 
         # --- Convert string booleans before validation ---
         for key, value in list(prompt.items()):
                 
             try:
-                if not isinstance(value, str):
-                    value = str(value)
 
-                value_lower = value.lower()
-      
-                if value_lower in true_values:
+                if str(value.lower()) in true_values:
                     prompt[key] = True
-                elif value_lower in false_values:
+                elif str(value.lower()) in false_values:
                     prompt[key] = False
                        
             except ValueError:
@@ -128,7 +124,8 @@ class PromptLoader:
             prompt = self.str_to_bool(prompt)
 
             try:
-                PromptConfig(**prompt)
+                validated = PromptConfig(**prompt)
+                self.prompt_dict[num - 1] = validated.model_dump() # Update with potentially converted values
             except ValidationError as e:
                 self._handle_validation_error(e, num, num_prompts, prompt)
             except Exception as e:
@@ -137,6 +134,7 @@ class PromptLoader:
                     f"Error: {e} | Action: Contact developer with error details"
                 )
 
+             
 
     def _handle_validation_error(self, error: ValidationError, prompt_num: int, total_prompts: int, prompt_data: dict) -> None:
         """
@@ -169,10 +167,43 @@ class PromptLoader:
                 self.logger.critical(f"[PromptLoader.validate_prompt_file] Validation error | Prompt: #{prompt_num} | Field: {field} | Type: {error_type} | Value: {input_value} | Error: {error_msg} | Action: Fix prompt file row {prompt_num}")
 
 class PromptConfig(BaseModel):
-    prompt: str
-    system_instructions: str
-    model_name: str
+    PROMPT: str
+    SYSTEM_INSTRUCTIONS: str
+    MODEL_NAME: str
     CONVERSATION_ID: str
     CREATE_CONVERSATION: bool
     USE_EXISTING_CONVERSATION: bool
     STATELESS: bool
+    TEMPERATURE: float
+    TOP_P: float
+    MAX_TOKENS: int
+
+    @model_validator(mode='after')
+    def custom_validation(self):
+        """Custom validation logic after initialization."""
+        self.validate_temperature()
+
+        self.validate_topp()
+
+        self.validate_max_tokens()
+
+        return self
+
+    def validate_max_tokens(self):
+        """Ensure MAX_TOKENS is > 0."""
+        if self.MAX_TOKENS is not None and self.MAX_TOKENS <= 0:
+            raise ValueError('MAX_TOKENS must be > 0')
+        return self
+
+    def validate_topp(self):
+        """Ensure TOP_P is between 0 and 1."""
+        if self.TOP_P is not None and (self.TOP_P < 0 or self.TOP_P > 1):
+            raise ValueError('TOP_P must be between 0 and 1')
+        return self
+    
+    def validate_temperature(self):
+        """Ensure TEMPERATURE is between 0 and 1."""
+        if self.TEMPERATURE is not None and (self.TEMPERATURE < 0 or self.TEMPERATURE > 2):
+            raise ValueError('TEMPERATURE must be between 0 and 2')
+        return self
+
