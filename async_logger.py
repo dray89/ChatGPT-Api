@@ -467,7 +467,7 @@ class AsyncLogger:
                 self.queue_listener.stop()
             except Exception as e:
                 # Can't use logger here - it may be broken
-                print(f"[AsyncLogger] Error stopping queue listener: {e}", file=sys.stderr)
+                sys.stderr.write(f"[AsyncLogger] Error stopping queue listener: {e}\n")
 
         # Step 2: Close all handlers safely
         # Copy list to avoid modification during iteration
@@ -478,19 +478,19 @@ class AsyncLogger:
                 # Flush buffered data before closing
                 handler.flush()
             except Exception as e:
-                print(f"[AsyncLogger] Error flushing handler {handler}: {e}", file=sys.stderr)
+                sys.stderr.write(f"[AsyncLogger] Error flushing handler {handler}: {e}\n")
 
             try:
                 # Close the handler
                 handler.close()
             except Exception as e:
-                print(f"[AsyncLogger] Error closing handler {handler}: {e}", file=sys.stderr)
+                sys.stderr.write(f"[AsyncLogger] Error closing handler {handler}: {e}\n")
 
             try:
                 # Remove from logger
                 self.logger.removeHandler(handler)
             except Exception as e:
-                print(f"[AsyncLogger] Error removing handler {handler}: {e}", file=sys.stderr)
+                sys.stderr.write(f"[AsyncLogger] Error removing handler {handler}: {e}\n")
 
     def __repr__(self) -> str:
         """
