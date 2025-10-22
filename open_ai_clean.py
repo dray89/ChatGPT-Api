@@ -618,6 +618,7 @@ class ResponseManager:
             prompt: Original prompt dictionary
             response: Generated response text
             tokens: Token usage dictionary
+            conversation_id: Conversation identifier
             file_path: Output file path (.docx, .csv, or .json)
 
         Returns:
@@ -637,44 +638,44 @@ class ResponseManager:
         # Ensure directory exists (only once, using utility function)
         utilities.ensure_directory_exists(file_path)
 
+        # Create standardized conversation turn dictionary (single source of truth)
+        conversation_turn = {
+            "date": self.timestamp.strftime('%Y-%m-%d %H:%M:%S'),
+            "conversation_id": conversation_id,
+            "system_instructions": prompt.get("SYSTEM_INSTRUCTIONS"),
+            "user_prompt": prompt.get("PROMPT"),
+            "response": response,
+            "prompt_tokens": tokens.get("prompt_tokens", 0),
+            "completion_tokens": tokens.get("completion_tokens", 0),
+            "total_tokens": tokens.get("total_tokens", 0)
+        }
+
         # Dispatch to appropriate save method based on extension
         if ext in [".docx", ".doc"]:
-            self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
+            self.save_response_as_docx(conversation_turn, file_path)
         elif ext == ".csv":
-            self.save_response_as_csv(prompt, response, tokens, conversation_id, file_path)
+            self.save_response_as_csv(conversation_turn, file_path)
         elif ext == ".json":
-            self.save_response_as_json(prompt, response, tokens, conversation_id, file_path)
+            self.save_response_as_json(conversation_turn, file_path)
         else:
             self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: {ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
             # Fallback to DOCX
             file_path = file_path.replace(ext, ".docx")
-            self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
+            self.save_response_as_docx(conversation_turn, file_path)
 
-    def save_response_as_csv(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
+    def save_response_as_csv(self, conversation_turn: Dict[str, Any], file_path: str) -> bool:
         """
         Save response as CSV file.
 
         Args:
-            prompt: Original prompt dictionary
-            response: Generated response text
-            tokens: Token usage dictionary
+            conversation_turn: Standardized conversation data dictionary
             file_path: Output CSV file path
 
         Returns:
             True if save successful, False otherwise
         """
         try:
-
-            conversation_turn = {}
-            conversation_turn["system_instructions"] = prompt.get("SYSTEM_INSTRUCTIONS")
-            conversation_turn["user_prompt"] = prompt.get("PROMPT")
-            conversation_turn["response"] = response
-            conversation_turn["prompt_tokens"] = tokens.get("prompt_tokens", 0)
-            conversation_turn["completion_tokens"] = tokens.get("completion_tokens", 0)
-            conversation_turn["total_tokens"] = tokens.get("total_tokens", 0)
-            conversation_turn["conversation_id"] = conversation_id
-
-            fieldnames = ["conversation_id", "system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
+            fieldnames = ["date", "conversation_id", "system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
 
             with open(file_path, "a", newline="") as csvfile:
                 writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
@@ -703,53 +704,48 @@ class ResponseManager:
             self.logger.critical(f"[ResponseManager.save_response_as_csv] Failed to save CSV | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_docx(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
+    def save_response_as_docx(self, conversation_turn: Dict[str, Any], file_path: str) -> bool:
         """
         Save response as formatted Word document.
 
         Creates a formatted document including:
+        - Date
         - System message
         - User prompt
         - Assistant response
         - Token usage table
 
         Args:
-            prompt: Original prompt dictionary
-            response: Generated response text
-            tokens: Token usage dictionary
+            conversation_turn: Standardized conversation data dictionary
             file_path: Output .docx file path
 
         Returns:
             True if save successful, False otherwise
         """
         try:
-
             # Create document
             doc = Document()
 
             # --- HEADER ---
             title = doc.add_heading("AI Conversation Record", level=1)
             title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            doc.add_paragraph(self.timestamp.strftime("%B %d, %Y %I:%M %p")).alignment = WD_ALIGN_PARAGRAPH.CENTER
+            doc.add_paragraph(conversation_turn.get("date", "")).alignment = WD_ALIGN_PARAGRAPH.CENTER
             doc.add_paragraph().add_run().add_break()  # spacer
 
             # --- CONVERSATION ID ---
-            if conversation_id:
+            if conversation_turn.get("conversation_id"):
                 doc.add_heading("Conversation ID", level=2)
-                doc.add_paragraph(conversation_id, style="Normal")
+                doc.add_paragraph(conversation_turn.get("conversation_id"), style="Normal")
 
             # --- SYSTEM MESSAGE ---
-            system_msg = prompt.get("SYSTEM_INSTRUCTIONS")
-            if system_msg:
+            if conversation_turn.get("system_instructions"):
                 doc.add_heading("System Message", level=2)
-                doc.add_paragraph(system_msg, style="Normal")
+                doc.add_paragraph(conversation_turn.get("system_instructions"), style="Normal")
 
             # --- USER PROMPT ---
-
-            user_prompt = prompt.get("PROMPT")
-            if user_prompt:
+            if conversation_turn.get("user_prompt"):
                 doc.add_heading("User Prompt", level=2)
-                doc.add_paragraph(user_prompt, style="Normal")
+                doc.add_paragraph(conversation_turn.get("user_prompt"), style="Normal")
 
             # --- TOKEN USAGE ---
             doc.add_heading("Token Usage", level=2)
@@ -760,9 +756,9 @@ class ResponseManager:
             hdr_cells[2].text = "Total Tokens"
 
             val_cells = table.rows[1].cells
-            val_cells[0].text = str(tokens.get("prompt_tokens", 0))
-            val_cells[1].text = str(tokens.get("completion_tokens", 0))
-            val_cells[2].text = str(tokens.get("total_tokens", 0))
+            val_cells[0].text = str(conversation_turn.get("prompt_tokens", 0))
+            val_cells[1].text = str(conversation_turn.get("completion_tokens", 0))
+            val_cells[2].text = str(conversation_turn.get("total_tokens", 0))
 
             # Adjust table formatting
             for row in table.rows:
@@ -771,9 +767,9 @@ class ResponseManager:
                         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
             # --- RESPONSE ---
-            if response:
+            if conversation_turn.get("response"):
                 doc.add_heading("Assistant Response", level=2)
-                response_paragraph = doc.add_paragraph(response, style="Normal")
+                response_paragraph = doc.add_paragraph(conversation_turn.get("response"), style="Normal")
                 response_paragraph.paragraph_format.space_after = Pt(10)
 
             doc.save(file_path)
@@ -793,27 +789,18 @@ class ResponseManager:
             self.logger.critical(f"[ResponseManager.save_response_as_docx] Failed to save DOCX | File: {file_path} | Error: {e} | Action: Contact developer with error details")
             return False
 
-    def save_response_as_json(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
+    def save_response_as_json(self, conversation_turn: Dict[str, Any], file_path: str) -> bool:
         """
         Save response as JSON file.
 
         Args:
-            prompt: Original prompt dictionary
-            response: Generated response text
-            tokens: Token usage dictionary
+            conversation_turn: Standardized conversation data dictionary
             file_path: Output JSON file path
 
         Returns:
             True if save successful, False otherwise
         """
         try:
-
-            conversation_turn = {
-                "conversation_id": conversation_id,
-                "prompt": prompt,
-                "response": response,
-                "tokens": tokens
-            }
             if os.path.isfile(file_path):
                 with open(file_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
