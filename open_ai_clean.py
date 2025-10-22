@@ -26,12 +26,28 @@ class APIManager:
 
         Args:
             api_key: Pydantic SecretStr containing the OpenAI API key
+
+        Possible Models depending on account permissions:
+   
+        "gpt-4o"                    # Latest GPT-4 Omni
+        "gpt-4o-mini"               # Smaller GPT-4 Omni
+        "gpt-4-turbo"               # GPT-4 Turbo
+        "gpt-4-turbo-preview"       # GPT-4 Turbo Preview
+        "gpt-4-1106-preview"        # GPT-4 Turbo (November 2023)
+        "gpt-4-0125-preview"        # GPT-4 Turbo (January 2024)
+        "gpt-4"                     # Original GPT-4
+        "gpt-4-0613"                # GPT-4 (June 2023)
+        "gpt-3.5-turbo"             # Latest GPT-3.5 Turbo
+        "gpt-3.5-turbo-1106"        # GPT-3.5 Turbo (November 2023)
+        "gpt-3.5-turbo-0125"        # GPT-3.5 Turbo (January 2024)
+  
         """
+
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.api_key: str = api_key
         self.client: OpenAI = self.instantiate_gpt(self.api_key.get_secret_value())
-        self.conversations_api : Optional[object] = self.conversations_api()
 
+    @property 
     def conversations_api(self) -> object:
         """
         Access the conversations API endpoint.
@@ -228,7 +244,7 @@ class ChatGPTLLM:
             raise e
 
 
-    def convert_response_to_text(self, prompt: Dict[str, str], status: object, output_file_path: Union[str, bytes, os.PathLike], conversation_id: Optional[str] = None) -> str:
+    def post_response_workflow(self, prompt: Dict[str, str], status: object, output_file_path: Union[str, bytes, os.PathLike], conversation_id: Optional[str] = None) -> str:
         """
         Convert API response to text and save to file.
 
@@ -244,26 +260,23 @@ class ChatGPTLLM:
             response = status.choices[0].message.content
             cleaned_response = self.response_manager.clean_response(response)
             response_usage = self.tracker._update_token_usage(status, api="old") #Update the class with token usage during the run, not just this response
- 
-            
+
         elif conversation_id:
+
             if status.status != "completed":
-                self.logger.error(f"[ChatGPTLLM.convert_response_to_text] No status returned from conversation API | Conversation ID: {conversation_id} | Action: Check if conversation run completed successfully")
+                self.logger.error(f"[ChatGPTLLM.post_response_workflow] No status returned from conversation API | Conversation ID: {conversation_id} | Action: Check if conversation run completed successfully")
                 return ""
 
             items = self.conversation_manager.conversation_items(conversation_id, order="desc", limit=1)
             response = items.data[0].content[0].text
-
             cleaned_response = self.response_manager.clean_response(response)
-            self.logger.info(f"[INFO] Received response from model: {cleaned_response}.")
-                    
             response_usage = self.tracker._update_token_usage(status, api="new") #Update the class with token usage during the run, not just this response
                 
-            # Save conversation turn at the end
-            #Record only the token usage for this response
+        # Save conversation turn at the end
+        # Record only the token usage for this response
         
         self.response_manager.save_response(prompt, cleaned_response, response_usage,  conversation_id, output_file_path)
-
+        self.logger.info(f"[INFO] Received response from model: {cleaned_response}.")
         return cleaned_response
 
 class BulkChatGPTLLM(ChatGPTLLM):
@@ -326,7 +339,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names.append(path)
 
             status = self.get_response(prompt)
-            response = self.convert_response_to_text(prompt, status, path, self.conversation_manager.conversation_id)
+            response = self.post_response_workflow(prompt, status, path, self.conversation_manager.conversation_id)
             responses.append(response)
 
             if self.config.TOKEN_LIMIT_OVERRIDE:
@@ -503,7 +516,7 @@ class ResponseManager:
             response_format: Format of responses ('json' or 'text')
         """
         
-        self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
+        self.logger = AsyncLogger(app_name="ChatGPTLLM").logger
         self.timestamp: datetime = datetime.now()
         self.client = client
         self.prompt = prompt 
@@ -1136,7 +1149,6 @@ class Conversation(ConversationManager):
         self.stateless = self.prompt.get("STATELESS")
         self.create_new = self.prompt.get("CREATE_CONVERSATION")
         self.use_existing_conversation = self.prompt.get("USE_EXISTING_CONVERSATION")
-        self.conversation_id = self.prompt.get("CONVERSATION_ID")
         self.conversation_history = self.get_conversation(self.conversation_id)
 
     def conversation_state_decision(self) -> Optional[Dict[str, Any]]:
@@ -1172,23 +1184,6 @@ class Conversation(ConversationManager):
 
 
 def main():
-    
-    '''
-    models = [
-    "gpt-4o",                   # Latest GPT-4 Omni
-    "gpt-4o-mini",              # Smaller GPT-4 Omni
-    "gpt-4-turbo",              # GPT-4 Turbo
-    "gpt-4-turbo-preview",      # GPT-4 Turbo Preview
-    "gpt-4-1106-preview",       # GPT-4 Turbo (November 2023)
-    "gpt-4-0125-preview",       # GPT-4 Turbo (January 2024)
-    "gpt-4",                    # Original GPT-4
-    "gpt-4-0613",              # GPT-4 (June 2023)
-   "gpt-3.5-turbo",           # Latest GPT-3.5 Turbo
-   "gpt-3.5-turbo-1106",      # GPT-3.5 Turbo (November 2023)
-   "gpt-3.5-turbo-0125"       # GPT-3.5 Turbo (January 2024)
-
-]
-    '''
 
     directory = Path(__file__).parent
     config_file_path = os.path.join(directory, "config/config.py")

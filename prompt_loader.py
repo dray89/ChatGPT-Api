@@ -52,8 +52,7 @@ class PromptLoader:
                 )
 
         except FileNotFoundError as e:
-            raise FileNotFoundError(f"Line No: 45 in lemonade_api.py:" 
-                                    f"Unable to find file {prompt_file_path} with error: {e}")
+            raise FileNotFoundError(f"Unable to find file {prompt_file_path} with error: {e}")
         except PermissionError:
             raise PermissionError(f"Permission Error raised at location {prompt_file_path}. Resolve the issue by moving the file to another location.")
 

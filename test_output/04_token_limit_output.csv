@@ -1,0 +1,2 @@
+conversation_id,system_instructions,user_prompt,response,prompt_tokens,completion_tokens,total_tokens
+,You are a math tutor.,What is 5+5?,5 + 5 equals 10.,24,8,32

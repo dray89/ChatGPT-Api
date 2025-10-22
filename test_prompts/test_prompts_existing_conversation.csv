@@ -1,4 +1,4 @@
 PROMPT,SYSTEM_INSTRUCTIONS,MODEL_NAME,CONVERSATION_ID,CREATE_CONVERSATION,USE_EXISTING_CONVERSATION,STATELESS,TEMPERATURE,TOP_P,MAX_TOKENS
-Can you elaborate on that?,You are a helpful assistant providing detailed follow-up answers.,gpt-4o,REPLACE_WITH_ACTUAL_CONVERSATION_ID,FALSE,TRUE,FALSE,0.7,0.9,1000
-What are some practical examples?,You are a helpful assistant providing practical examples.,gpt-4o,REPLACE_WITH_ACTUAL_CONVERSATION_ID,FALSE,TRUE,FALSE,0.7,0.9,1000
-Can you summarize what we discussed?,You are a helpful assistant providing concise summaries.,gpt-4o,REPLACE_WITH_ACTUAL_CONVERSATION_ID,FALSE,TRUE,FALSE,0.5,0.9,800
+Can you elaborate on that?,You are a helpful assistant providing detailed follow-up answers.,gpt-4o,conv_68f709b475248196bad4abe343b01ea60b3e4a1a9ded213b,FALSE,TRUE,FALSE,0.7,0.9,1000
+What are some practical examples?,You are a helpful assistant providing practical examples.,gpt-4o,conv_68f709b475248196bad4abe343b01ea60b3e4a1a9ded213b,FALSE,TRUE,FALSE,0.7,0.9,1000
+Can you summarize what we discussed?,You are a helpful assistant providing concise summaries.,gpt-4o,conv_68f709b475248196bad4abe343b01ea60b3e4a1a9ded213b,FALSE,TRUE,FALSE,0.5,0.9,800

@@ -1,7 +1,6 @@
 """
 Configuration Manager - Pydantic Multi-Format Loader
 
-Extended from Basic Template with support for JSON, YAML, and TOML files.
 This module provides a flexible configuration loading system that can handle
 multiple file formats with robust error handling.
 
