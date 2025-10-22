@@ -669,9 +669,9 @@ class ResponseManager:
             conversation_turn["system_instructions"] = prompt.get("SYSTEM_INSTRUCTIONS")
             conversation_turn["user_prompt"] = prompt.get("PROMPT")
             conversation_turn["response"] = response
-            conversation_turn["prompt_tokens"] = tokens.get("prompt_tokens")
-            conversation_turn["completion_tokens"] = tokens.get("completion_tokens")
-            conversation_turn["total_tokens"] = tokens.get("total_tokens")
+            conversation_turn["prompt_tokens"] = tokens.get("prompt_tokens", 0)
+            conversation_turn["completion_tokens"] = tokens.get("completion_tokens", 0)
+            conversation_turn["total_tokens"] = tokens.get("total_tokens", 0)
             conversation_turn["conversation_id"] = conversation_id
 
             fieldnames = ["conversation_id", "system_instructions", "user_prompt", "response", "prompt_tokens", "completion_tokens", "total_tokens"]
@@ -760,9 +760,9 @@ class ResponseManager:
             hdr_cells[2].text = "Total Tokens"
 
             val_cells = table.rows[1].cells
-            val_cells[0].text = str(tokens.get("prompt_tokens"))
-            val_cells[1].text = str(tokens.get("completion_tokens"))
-            val_cells[2].text = str(tokens.get("total_tokens"))
+            val_cells[0].text = str(tokens.get("prompt_tokens", 0))
+            val_cells[1].text = str(tokens.get("completion_tokens", 0))
+            val_cells[2].text = str(tokens.get("total_tokens", 0))
 
             # Adjust table formatting
             for row in table.rows:
