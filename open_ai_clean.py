@@ -38,10 +38,10 @@ class APIManager:
         Returns:
             Conversations API object
         """
-        if not hasattr(self.client, "conversations"):
-            return self.client.beta.conversations
-        else:
+        if hasattr(self.client, "conversations"):
             return self.client.conversations
+        else:
+            return self.client.beta.conversations
 
     def instantiate_gpt(self, api_key: str) -> OpenAI:
         """Create OpenAI client instance."""
@@ -117,7 +117,7 @@ class ChatGPTLLM:
                 return self.new_api_format_prompt(prompt)
         except Exception as e:
             self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
-            return str(prompt)
+            raise ValueError("Invalid prompt format")
 
     def new_api_format_prompt(self, prompt: dict, type_: Optional[str] = "text") -> Dict[str, Any]:
         '''
@@ -204,7 +204,8 @@ class ChatGPTLLM:
 
 
         """
-        model_name = prompt.get("MODEL_NAME")
+        
+        model_name = prompt.get("MODEL_NAME", "gpt-4o")
         formatted_prompt = self._format_prompt(prompt)
 
         try:
