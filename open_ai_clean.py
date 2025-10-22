@@ -332,7 +332,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
                 total_tokens = self.tracker.total_token_usage
                 result = self.tracker._check_token_limit(total_tokens)
                 if result:
-                    self.logger.info("Total token limit exceeded. Ending program.")
+                    self.logger.warning(f"Total token limit exceeded ({total_tokens}/{self.config.MAX_OVERALL_TOKEN_LIMIT} tokens). Ending program early.")
                     break 
 
         if file_name.endswith(".docx") or file_name.endswith(".doc"):
@@ -652,16 +652,16 @@ class ResponseManager:
 
         # Dispatch to appropriate save method based on extension
         if ext in [".docx", ".doc"]:
-            self.save_response_as_docx(conversation_turn, file_path)
+            return self.save_response_as_docx(conversation_turn, file_path)
         elif ext == ".csv":
-            self.save_response_as_csv(conversation_turn, file_path)
+            return self.save_response_as_csv(conversation_turn, file_path)
         elif ext == ".json":
-            self.save_response_as_json(conversation_turn, file_path)
+            return self.save_response_as_json(conversation_turn, file_path)
         else:
             self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: {ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
             # Fallback to DOCX
             file_path = file_path.replace(ext, ".docx")
-            self.save_response_as_docx(conversation_turn, file_path)
+            return self.save_response_as_docx(conversation_turn, file_path)
 
     def save_response_as_csv(self, conversation_turn: Dict[str, Any], file_path: str) -> bool:
         """
@@ -1028,7 +1028,7 @@ class ConversationManager:
         Returns:
             True if deletion successful
         """
-        self.client.conversations.delete(conversation_id)
+        self.conversations_api.delete(conversation_id)
         return True
 
     def conversation_items(self, conversation_id: str, limit: int = 20, after: Optional[str] = None,
