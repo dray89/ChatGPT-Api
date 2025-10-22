@@ -286,14 +286,20 @@ class BulkChatGPTLLM(ChatGPTLLM):
         self.responses: List[Optional[str]] = self.get_bulk_responses()
 
     def get_file_name(self, file_name: str, num: int) -> str:
-        if self.number_of_prompts <= 99:
-            name = f"{num:02d}_" + file_name
-        elif self.number_of_prompts > 99 and self.number_of_prompts < 1000:
-            name = f"{num:03d}_" + file_name
-        else:
-            name = f"{num:04d}_" + file_name
+        """
+        Generate numbered filename with zero-padding.
 
-        return name 
+        Args:
+            file_name: Base filename
+            num: Number to prepend
+
+        Returns:
+            Formatted filename with zero-padded number prefix
+        """
+        # Use utility function for consistent numbered filename generation
+        return os.path.basename(
+            utilities.create_numbered_filename(file_name, num, self.number_of_prompts)
+        ) 
 
     def get_bulk_responses(self) -> List[Optional[str]]:
         """
@@ -306,13 +312,13 @@ class BulkChatGPTLLM(ChatGPTLLM):
             Will stop processing if token limit is exceeded
         """
         responses = []
-        num = 0 
+        num = 0
         output_file_path = self.config.OUTPUT_FILE_PATH
         file_name = os.path.basename(output_file_path)
         file_names = []
         for prompt in self.prompts:
             num += 1
-            
+
             name = self.get_file_name(file_name, num)
 
             path = os.path.join(os.path.dirname(output_file_path), name)
@@ -345,6 +351,13 @@ class BulkChatGPTLLM(ChatGPTLLM):
         Notes:
             Dispatches to appropriate merge function based on file extension
         """
+        # Validate path safety
+        safe_path = utilities.validate_safe_path(output_file_path)
+        output_file_path = str(safe_path)
+
+        if os.path.exists(output_file_path):
+            output_file_path = utilities.create_master_filename(output_file_path)
+
         if output_file_path.endswith(".docx") or output_file_path.endswith(".doc"):
             self.merge_docx_output(output_file_path, file_names)
         elif output_file_path.endswith(".csv"):
@@ -352,7 +365,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
         elif output_file_path.endswith(".json"):
             self.merge_json_output(output_file_path, file_names)
         else:
-            ext = os.path.splitext(output_file_path)[1]
+            ext = utilities.get_file_extension(output_file_path)
             self.logger.error(f"[BulkChatGPTLLM.merge_output] Unsupported file extension for merging | File: {output_file_path} | Extension: {ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config")
 
     def merge_docx_output(self, output_file_path: Union[str, bytes, os.PathLike], file_names: List[Union[str, bytes, os.PathLike]]) -> None:
@@ -364,28 +377,22 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual DOCX file paths to merge
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(output_file_path)
-            output_file_path = str(safe_path)
-
-            if os.path.exists(output_file_path):
-                base = os.path.basename(output_file_path)
-                base = "MASTER_" + base
-                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
 
             merged_doc = Document()
             for file in file_names:
-                if os.path.exists(file):
-                    try:
-                        sub_doc = Document(file)
-                        for element in sub_doc.element.body:
-                            merged_doc.element.body.append(element)
-                    except FileNotFoundError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] DOCX file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
-                    except PermissionError as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Permission denied reading DOCX file | File: {file} | Error: {e} | Action: Close file if open in another program")
-                    except Exception as e:
-                        self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Failed to read DOCX file | File: {file} | Error: {e} | Action: File may be corrupted")
+                if not os.path.exists(file):
+                    continue
+
+                try:
+                    sub_doc = Document(file)
+                    for element in sub_doc.element.body:
+                        merged_doc.element.body.append(element)
+                except FileNotFoundError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] DOCX file not found | File: {file} | Error: {e} | Action: File may have been moved or deleted")
+                except PermissionError as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Permission denied reading DOCX file | File: {file} | Error: {e} | Action: Close file if open in another program")
+                except Exception as e:
+                    self.logger.error(f"[BulkChatGPTLLM.merge_docx_output] Failed to read DOCX file | File: {file} | Error: {e} | Action: File may be corrupted")
 
             merged_doc.save(output_file_path)
             self.logger.info(f"[INFO] Merged DOCX output saved to {output_file_path}.")
@@ -405,14 +412,6 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual CSV file paths to merge
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(output_file_path)
-            output_file_path = str(safe_path)
-
-            if os.path.exists(output_file_path):
-                base = os.path.basename(output_file_path)
-                base = "MASTER_" + base
-                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
 
             all_rows = []
             fieldnames = None
@@ -459,14 +458,6 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual JSON file paths to merge
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(output_file_path)
-            output_file_path = str(safe_path)
-
-            if os.path.exists(output_file_path):
-                base = os.path.basename(output_file_path)
-                base = "MASTER_" + base
-                output_file_path = os.path.join(os.path.dirname(output_file_path), base)
 
             all_data = []
 
@@ -632,17 +623,31 @@ class ResponseManager:
         Returns:
             True if save successful, False otherwise
         """
-                    # --- SAVE FILE ---
-        if file_path.endswith(".docx") or file_path.endswith(".doc"):
+        # Validate path safety
+        safe_path = utilities.validate_safe_path(file_path)
+        file_path = str(safe_path)
+
+        # Get extension once
+        ext = utilities.get_file_extension(file_path)
+
+        # Handle existing files by adding timestamp
+        if os.path.exists(file_path):
+            file_path = file_path.replace(ext, f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}{ext}")
+
+        # Ensure directory exists (only once, using utility function)
+        utilities.ensure_directory_exists(file_path)
+
+        # Dispatch to appropriate save method based on extension
+        if ext in [".docx", ".doc"]:
             self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
-        elif file_path.endswith(".csv"):
+        elif ext == ".csv":
             self.save_response_as_csv(prompt, response, tokens, conversation_id, file_path)
-        elif file_path.endswith(".json"):
+        elif ext == ".json":
             self.save_response_as_json(prompt, response, tokens, conversation_id, file_path)
         else:
-            ext = file_path.split(".")[-1]
-            self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: .{ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
-            file_path = file_path[:-len(ext)] + "docx"
+            self.logger.critical(f"[ResponseManager.save_response] Unsupported file extension | File: {file_path} | Extension: {ext} | Supported: .docx, .csv, .json | Action: Change OUTPUT_FILE_PATH extension in config to .docx, .csv, or .json")
+            # Fallback to DOCX
+            file_path = file_path.replace(ext, ".docx")
             self.save_response_as_docx(prompt, response, tokens, conversation_id, file_path)
 
     def save_response_as_csv(self, prompt: Dict[str, str], response: str, tokens: Dict[str, int], conversation_id: str, file_path: str) -> bool:
@@ -659,14 +664,7 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(file_path)
-            file_path = str(safe_path)
 
-            if not os.path.isfile(file_path):
-                utilities.ensure_directory_exists(file_path)
-            elif os.path.exists(file_path):
-                file_path = utilities.add_timestamp_to_filename(file_path, self.timestamp)
             conversation_turn = {}
             conversation_turn["system_instructions"] = prompt.get("SYSTEM_INSTRUCTIONS")
             conversation_turn["user_prompt"] = prompt.get("PROMPT")
@@ -725,17 +723,6 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(file_path)
-            file_path = str(safe_path)
-
-            if not os.path.isfile(file_path):
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
-
-            elif os.path.exists(file_path):
-                file_path = file_path.replace(".docx", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.docx")
-
-            os.makedirs(os.path.dirname(file_path), exist_ok=True)
 
             # Create document
             doc = Document()
@@ -820,14 +807,6 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
-            # Validate path safety
-            safe_path = utilities.validate_safe_path(file_path)
-            file_path = str(safe_path)
-
-            if not os.path.isfile(file_path):
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
-            elif os.path.exists(file_path):
-                file_path = file_path.replace(".json", f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}.json")
 
             conversation_turn = {
                 "conversation_id": conversation_id,
