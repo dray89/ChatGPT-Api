@@ -452,22 +452,45 @@ class AsyncLogger:
         """
         Context manager exit with cleanup.
 
+        Safely closes all handlers and stops the queue listener, ensuring
+        no file handles are leaked. Errors are logged to stderr as fallback
+        since the logger itself may be unusable during cleanup.
+
         Args:
-            exc_type: Exception type if an exception occurred.
-            exc_val: Exception value if an exception occurred.
-            exc_tb: Exception traceback if an exception occurred.
+            exc_type: Exception type if an exception occurred
+            exc_val: Exception value if an exception occurred
+            exc_tb: Exception traceback if an exception occurred
         """
+        # Step 1: Stop queue listener first (prevents new messages)
         if hasattr(self, 'queue_listener'):
-            self.queue_listener.stop()
-
-        for handler in self.logger.handlers:
             try:
-
-                handler.close()
-                self.logger.removeHandler(handler)
-
+                self.queue_listener.stop()
             except Exception as e:
-                pass
+                # Can't use logger here - it may be broken
+                print(f"[AsyncLogger] Error stopping queue listener: {e}", file=sys.stderr)
+
+        # Step 2: Close all handlers safely
+        # Copy list to avoid modification during iteration
+        handlers_to_close = list(self.logger.handlers)
+
+        for handler in handlers_to_close:
+            try:
+                # Flush buffered data before closing
+                handler.flush()
+            except Exception as e:
+                print(f"[AsyncLogger] Error flushing handler {handler}: {e}", file=sys.stderr)
+
+            try:
+                # Close the handler
+                handler.close()
+            except Exception as e:
+                print(f"[AsyncLogger] Error closing handler {handler}: {e}", file=sys.stderr)
+
+            try:
+                # Remove from logger
+                self.logger.removeHandler(handler)
+            except Exception as e:
+                print(f"[AsyncLogger] Error removing handler {handler}: {e}", file=sys.stderr)
 
     def __repr__(self) -> str:
         """
