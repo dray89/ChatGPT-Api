@@ -355,7 +355,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
         safe_path = utilities.validate_safe_path(output_file_path)
         output_file_path = str(safe_path)
 
-        if os.path.exists(output_file_path):
+        if os.path.isfile(output_file_path):
             output_file_path = utilities.create_master_filename(output_file_path)
 
         if output_file_path.endswith(".docx") or output_file_path.endswith(".doc"):
@@ -380,7 +380,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
 
             merged_doc = Document()
             for file in file_names:
-                if not os.path.exists(file):
+                if not os.path.isfile(file):
                     continue
 
                 try:
@@ -631,7 +631,7 @@ class ResponseManager:
         ext = utilities.get_file_extension(file_path)
 
         # Handle existing files by adding timestamp
-        if os.path.exists(file_path):
+        if os.path.isfile(file_path):
             file_path = file_path.replace(ext, f"_{self.timestamp.strftime('%Y%m%d_%H%M%S')}{ext}")
 
         # Ensure directory exists (only once, using utility function)
@@ -814,7 +814,7 @@ class ResponseManager:
                 "response": response,
                 "tokens": tokens
             }
-            if os.path.exists(file_path):
+            if os.path.isfile(file_path):
                 with open(file_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
             else:
