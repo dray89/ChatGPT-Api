@@ -45,9 +45,11 @@ class PromptLoader:
             elif isinstance(prompts, dict):
                 return [prompts]
 
-
             else:
-                return ValueError("Prompts should be a dict.")
+                raise ValueError(
+                    f"Invalid prompt format. Expected list or dict, got {type(prompts).__name__}. "
+                    f"Check that {self.prompt_file_path} contains valid JSON/CSV data."
+                )
 
         except FileNotFoundError as e:
             raise FileNotFoundError(f"Line No: 45 in lemonade_api.py:" 
@@ -96,9 +98,9 @@ class PromptLoader:
                 
             try:
 
-                if str(value.lower()) in true_values:
+                if str(value).lower() in true_values:
                     prompt[key] = True
-                elif str(value.lower()) in false_values:
+                elif str(value).lower() in false_values:
                     prompt[key] = False
                        
             except ValueError:

@@ -134,3 +134,56 @@ def create_numbered_filename(base_path: Union[str, bytes, os.PathLike], number: 
 
     numbered_name = f"{number:0{width}d}_{basename}"
     return os.path.join(directory, numbered_name)
+
+
+def validate_safe_path(
+    file_path: Union[str, bytes, os.PathLike],
+    base_dir: Union[str, bytes, os.PathLike, None] = None
+) -> Path:
+    """
+    Validate file path is safe and within allowed directory.
+
+    Prevents path traversal attacks by ensuring paths don't contain '..'
+    and optionally restricts writes to a base directory.
+
+    Args:
+        file_path: Path to validate
+        base_dir: Optional base directory to restrict writes
+
+    Returns:
+        Resolved safe path
+
+    Raises:
+        ValueError: If path contains traversal attempts or is outside base_dir
+
+    Example:
+        >>> validate_safe_path("output/file.txt", base_dir="output")  # [GOOD]
+        Path('output/file.txt')
+
+        >>> validate_safe_path("../etc/passwd", base_dir="output")  # Raises ValueError
+    """
+    try:
+        path = Path(file_path).resolve()
+    except (OSError, RuntimeError) as e:
+        raise ValueError(f"Invalid path: {file_path}. Error: {e}")
+
+    # Check for path traversal attempts in original path
+    if '..' in Path(file_path).parts:
+        raise ValueError(
+            f"Path traversal detected in: {file_path}. "
+            f"Paths containing '..' are not allowed for security reasons."
+        )
+
+    # If base_dir specified, ensure resolved path is within it
+    if base_dir:
+        try:
+            base_dir_resolved = Path(base_dir).resolve()
+            # Check if path is within base_dir
+            path.relative_to(base_dir_resolved)
+        except ValueError:
+            raise ValueError(
+                f"Path {path} is outside allowed directory {base_dir_resolved}. "
+                f"All output files must be within the configured output directory."
+            )
+
+    return path

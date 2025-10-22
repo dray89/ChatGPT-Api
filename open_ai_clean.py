@@ -30,7 +30,6 @@ class APIManager:
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.api_key: str = api_key
         self.client: OpenAI = self.instantiate_gpt(self.api_key.get_secret_value())
-        self.response_api : Optional[object] = self.client.responses
         self.conversations_api : Optional[object] = self.conversations_api()
 
     def conversations_api(self) -> object:
@@ -49,9 +48,10 @@ class APIManager:
         try:
             client = OpenAI(api_key=api_key)
             self.logger.info("[INFO] Instantiated GPT client.")
+            return client
         except Exception as e:
             self.logger.critical(f"[APIManager.instantiate_gpt] Failed to create OpenAI client | Error: {e} | Action: Verify API key is valid and network connection is active")
-        return client
+            raise
 
 class ChatGPTLLM:
     def __init__(self, config_file_path: Union[str, bytes, os.PathLike]) -> None:
@@ -119,36 +119,50 @@ class ChatGPTLLM:
             self.logger.error(f"[ChatGPTLLM._format_prompt] Failed to format prompt message | Error: {e} | Action: Verify prompt is a valid dictionary")
             return str(prompt)
 
-    def new_api_format_prompt(self, prompt: dict, type_: Optional[str] = "text") -> List[Dict[str, str]]:
+    def new_api_format_prompt(self, prompt: dict, type_: Optional[str] = "text") -> Dict[str, Any]:
         '''
-        supported type values:  'code_interpreter_call', 
-                                'computer_call', 
-                                'computer_call_output', 
-                                'file_search_call', 
-                                'function_call', 
-                                'function_call_output', 
-                                'image_generation_call', 
-                                'item_reference', 
-                                'local_shell_call', 
-                                'local_shell_call_output', 
-                                'message', 'reasoning', and 'web_search_call'."
+        Format prompt for new OpenAI Conversation/Responses API.
 
+        Supported type values: 'code_interpreter_call', 'computer_call',
+        'computer_call_output', 'file_search_call', 'function_call',
+        'function_call_output', 'image_generation_call', 'item_reference',
+        'local_shell_call', 'local_shell_call_output', 'message',
+        'reasoning', and 'web_search_call'.
+
+        Args:
+            prompt: Validated prompt dictionary
+            type_: Content type (default: "text")
+
+        Returns:
+            Formatted message dictionary for new API
+
+        Raises:
+            ValueError: If unsupported content type provided
         '''
-        if "text" in type_.lower():
+        if not isinstance(type_, str):
+            raise TypeError(f"type_ must be string, got {type(type_).__name__}")
+
+        type_lower = type_.lower()
+
+        if "text" in type_lower:
             content = [{"type": "input_text", "text": prompt.get("PROMPT", "")}]
         else:
-            pass  # Extend for other types as needed
+            raise ValueError(
+                f"Unsupported content type: '{type_}'. "
+                f"Only 'text' is currently implemented. "
+                f"To add support for {type_}, extend this method."
+            )
 
-        input_message =  {
-               "instructions": prompt.get("SYSTEM_INSTRUCTIONS", ""),
-               "input": [
-                        {"type": "message", 
-                          "role": "user", 
-                          "content": content
-
-            }
-               ]
-            }
+        input_message = {
+            "instructions": prompt.get("SYSTEM_INSTRUCTIONS", ""),
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": content
+                }
+            ]
+        }
         return input_message
 
     def old_api_format_prompt(self, prompt: dict) -> List[Dict[str, str]]:
@@ -195,10 +209,10 @@ class ChatGPTLLM:
 
         try:
             self.conversation_manager = Conversation(self.api_manager.conversations_api, prompt)
-            self.response_manager = ResponseManager(prompt, self.api_manager.response_api)
+            self.response_manager = ResponseManager(prompt, self.api_manager.client)
             conversation = self.conversation_manager.conversation_state_decision()
             if not conversation:
-                return self.response_manager.get_old_api_response(formatted_prompt)
+                return self.response_manager.get_old_api_response(model_name, formatted_prompt)
 
             #for message in formatted_prompt:
                 #self.conversation_manager.create_conversation_item(conversation_id = conversation.id, role= message.get("role"), content= message.get("content"), type_ = "text")
@@ -350,6 +364,10 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual DOCX file paths to merge
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(output_file_path)
+            output_file_path = str(safe_path)
+
             if os.path.exists(output_file_path):
                 base = os.path.basename(output_file_path)
                 base = "MASTER_" + base
@@ -387,6 +405,10 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual CSV file paths to merge
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(output_file_path)
+            output_file_path = str(safe_path)
+
             if os.path.exists(output_file_path):
                 base = os.path.basename(output_file_path)
                 base = "MASTER_" + base
@@ -437,6 +459,10 @@ class BulkChatGPTLLM(ChatGPTLLM):
             file_names: List of individual JSON file paths to merge
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(output_file_path)
+            output_file_path = str(safe_path)
+
             if os.path.exists(output_file_path):
                 base = os.path.basename(output_file_path)
                 base = "MASTER_" + base
@@ -477,7 +503,7 @@ class BulkChatGPTLLM(ChatGPTLLM):
 class ResponseManager:
     """Manages response cleaning and saving to various file formats."""
 
-    def __init__(self, prompt: Dict[str, str], response_api: OpenAI) -> None:
+    def __init__(self, prompt: Dict[str, str], client: OpenAI) -> None:
         """
         Initialize response manager.
 
@@ -487,11 +513,11 @@ class ResponseManager:
         
         self.logger = AsyncLogger(app_name = "ChatGPTLLM").logger
         self.timestamp: datetime = datetime.now()
-        self.response_api : object =  response_api
+        self.client = client
         self.prompt = prompt 
 
     def get_response_object(self, _id: str) -> object:
-        return self.response_api.retrieve(_id)
+        return self.client.responses.retrieve(_id)
 
     def get_old_api_response(self, model_name: str, formatted_prompt: Dict[str, str]) -> Optional[object]:
         """
@@ -515,7 +541,7 @@ class ResponseManager:
         return response
 
     def get_new_api_response(self, formatted_prompt, model_name: str, conversation_id: str) -> Optional[object]:
-        run =  self.response_api.create(
+        run =  self.client.responses.create(
                 instructions= formatted_prompt["instructions"],
                 input= formatted_prompt["input"],
                 conversation=conversation_id,
@@ -633,6 +659,10 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(file_path)
+            file_path = str(safe_path)
+
             if not os.path.isfile(file_path):
                 utilities.ensure_directory_exists(file_path)
             elif os.path.exists(file_path):
@@ -695,6 +725,10 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(file_path)
+            file_path = str(safe_path)
+
             if not os.path.isfile(file_path):
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
 
@@ -786,6 +820,10 @@ class ResponseManager:
             True if save successful, False otherwise
         """
         try:
+            # Validate path safety
+            safe_path = utilities.validate_safe_path(file_path)
+            file_path = str(safe_path)
+
             if not os.path.isfile(file_path):
                 os.makedirs(os.path.dirname(file_path), exist_ok=True)
             elif os.path.exists(file_path):
